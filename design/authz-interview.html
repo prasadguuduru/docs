@@ -1,0 +1,1698 @@
+<title>The Object-Level Authz Interview</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
+<style>
+/* ── Tokens ─────────────────────────────────────────────────────────── */
+:root {
+  --ground:      #F6F7FB;
+  --surface:     #FFFFFF;
+  --surface-2:   #F0F2F8;
+  --ink:         #141926;
+  --ink-2:       #38405320;
+  --muted:       #5B6478;
+  --faint:       #8B93A6;
+  --rule:        #DEE2ED;
+  --rule-soft:   #E9ECF4;
+  --accent:      #2B44C7;
+  --accent-ink:  #1D2F96;
+  --accent-soft: #E8EBFC;
+  --allow:       #0B7355;
+  --allow-soft:  #DFF2EA;
+  --deny:        #B02430;
+  --deny-soft:   #FBE5E6;
+  --shadow:      0 1px 2px rgba(20,25,38,.05), 0 8px 24px -18px rgba(20,25,38,.35);
+
+  --f-display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --f-body:    "Source Serif 4", Georgia, "Times New Roman", serif;
+  --f-mono:    "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --measure: 68ch;
+  --rail-w: 264px;
+  --bleed: 120px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ground:      #0D1017;
+    --surface:     #151924;
+    --surface-2:   #1B2030;
+    --ink:         #E4E8F2;
+    --ink-2:       #E4E8F218;
+    --muted:       #98A2B7;
+    --faint:       #6E7789;
+    --rule:        #242A38;
+    --rule-soft:   #1E2432;
+    --accent:      #93A6FF;
+    --accent-ink:  #B7C3FF;
+    --accent-soft: #1A2040;
+    --allow:       #46C39B;
+    --allow-soft:  #10281F;
+    --deny:        #F0787F;
+    --deny-soft:   #2A1418;
+    --shadow:      0 1px 2px rgba(0,0,0,.4), 0 8px 24px -18px rgba(0,0,0,.8);
+  }
+}
+:root[data-theme="dark"] {
+  --ground:      #0D1017;
+  --surface:     #151924;
+  --surface-2:   #1B2030;
+  --ink:         #E4E8F2;
+  --ink-2:       #E4E8F218;
+  --muted:       #98A2B7;
+  --faint:       #6E7789;
+  --rule:        #242A38;
+  --rule-soft:   #1E2432;
+  --accent:      #93A6FF;
+  --accent-ink:  #B7C3FF;
+  --accent-soft: #1A2040;
+  --allow:       #46C39B;
+  --allow-soft:  #10281F;
+  --deny:        #F0787F;
+  --deny-soft:   #2A1418;
+  --shadow:      0 1px 2px rgba(0,0,0,.4), 0 8px 24px -18px rgba(0,0,0,.8);
+}
+
+/* ── Base ───────────────────────────────────────────────────────────── */
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 88px; -webkit-text-size-adjust: 100%; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { animation: none !important; transition: none !important; } }
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--f-body);
+  font-size: 17px;
+  line-height: 1.65;
+  font-variant-numeric: oldstyle-nums proportional-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+a { color: var(--accent); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 32%, transparent); }
+a:hover { border-bottom-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+
+/* ── Progress + topbar ──────────────────────────────────────────────── */
+.progress { position: fixed; inset: 0 auto auto 0; height: 2px; width: 0%; background: var(--accent); z-index: 60; }
+
+.topbar {
+  position: sticky; top: 0; z-index: 50;
+  display: flex; align-items: center; gap: 14px;
+  padding: 12px 28px;
+  background: color-mix(in srgb, var(--ground) 88%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--rule);
+}
+.topbar .mark {
+  font-family: var(--f-mono); font-size: 11.5px; font-weight: 600;
+  letter-spacing: .14em; text-transform: uppercase; color: var(--ink);
+  white-space: nowrap;
+}
+.topbar .mark b { color: var(--accent); font-weight: 600; }
+.topbar .here {
+  font-family: var(--f-mono); font-size: 11.5px; letter-spacing: .04em;
+  color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.topbar .here::before { content: "/"; color: var(--faint); margin-right: 10px; }
+
+/* ── Shell ──────────────────────────────────────────────────────────── */
+.shell {
+  display: grid;
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
+  gap: 0 56px;
+  max-width: 1380px;
+  margin: 0 auto;
+  padding: 0 28px 140px;
+}
+
+/* ── Rail ───────────────────────────────────────────────────────────── */
+.rail { position: sticky; top: 46px; align-self: start; max-height: calc(100vh - 60px); overflow-y: auto; padding: 40px 0 40px; }
+.rail > summary { display: none; }
+.rail::-webkit-scrollbar { width: 6px; }
+.rail::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 3px; }
+.rail h2 {
+  font-family: var(--f-mono); font-size: 10.5px; font-weight: 600; letter-spacing: .16em;
+  text-transform: uppercase; color: var(--faint); margin: 0 0 14px; padding: 0; border: 0;
+}
+.rail ol { list-style: none; margin: 0; padding: 0; }
+.rail li { margin: 0; }
+.rail a {
+  display: block; padding: 4px 0 4px 14px; border: 0; border-left: 2px solid var(--rule-soft);
+  font-family: var(--f-display); font-size: 13.5px; line-height: 1.35; color: var(--muted);
+  transition: color .15s, border-color .15s;
+}
+.rail a:hover { color: var(--ink); border-left-color: var(--rule); }
+.rail a .n { font-family: var(--f-mono); font-size: 11px; color: var(--faint); margin-right: 7px; }
+.rail .lvl3 a { padding-left: 26px; font-size: 12.5px; color: var(--faint); }
+.rail a.on { color: var(--accent); border-left-color: var(--accent); font-weight: 600; }
+.rail a.on .n { color: var(--accent); }
+
+/* ── Content column ─────────────────────────────────────────────────── */
+main { min-width: 0; padding-top: 40px; }
+main > * { max-width: var(--measure); }
+
+/* ── Hero ───────────────────────────────────────────────────────────── */
+.hero { max-width: none; margin: 12px 0 64px; }
+.hero .eyebrow {
+  font-family: var(--f-mono); font-size: 11px; font-weight: 500; letter-spacing: .18em;
+  text-transform: uppercase; color: var(--accent); margin: 0 0 22px;
+}
+.hero h1 {
+  font-family: var(--f-display); font-weight: 700; font-size: clamp(2.3rem, 5.2vw, 3.7rem);
+  line-height: 1.02; letter-spacing: -.028em; margin: 0 0 20px; text-wrap: balance;
+  max-width: 17ch; color: var(--ink);
+}
+.hero .standfirst {
+  font-size: 1.2rem; line-height: 1.55; color: var(--muted); max-width: 58ch; margin: 0 0 34px;
+}
+.hero .standfirst em { color: var(--ink); font-style: italic; }
+
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); margin: 0 0 48px; }
+.facts div { padding: 15px 22px 15px 0; border-right: 1px solid var(--rule-soft); }
+.facts div:last-child { border-right: 0; padding-right: 0; }
+.facts dt { font-family: var(--f-mono); font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--faint); margin: 0 0 5px; }
+.facts dd { margin: 0; font-family: var(--f-display); font-size: 14px; font-weight: 500; color: var(--ink); }
+
+/* ── Grant anatomy figure ───────────────────────────────────────────── */
+.anatomy {
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 3px;
+  padding: 30px 30px 26px; box-shadow: var(--shadow); margin: 0 0 8px; overflow-x: auto;
+}
+.anatomy .cap { font-family: var(--f-mono); font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--faint); margin-bottom: 22px; }
+.anatomy .str {
+  display: inline-grid; grid-template-columns: repeat(7, max-content);
+  column-gap: 8px; align-items: baseline;
+  font-family: var(--f-mono); font-size: clamp(15px, 2vw, 22px); font-weight: 500; letter-spacing: -.01em;
+}
+.anatomy .tok { padding-bottom: 9px; border-bottom: 1px solid var(--rule); }
+.anatomy .sep { color: var(--faint); }
+.anatomy .lbl {
+  font-family: var(--f-mono); font-size: 9.5px; font-weight: 500; letter-spacing: .14em;
+  text-transform: uppercase; color: var(--faint); padding-top: 9px;
+}
+.anatomy .s1, .anatomy .s2 { color: var(--ink); }
+.anatomy .s3 { color: var(--accent); }
+.anatomy .s4 { color: var(--allow); }
+.anatomy .note { font-family: var(--f-display); font-size: 13px; line-height: 1.55; color: var(--muted); margin: 22px 0 0; max-width: 78ch; }
+
+/* ── Headings ───────────────────────────────────────────────────────── */
+main h2 {
+  font-family: var(--f-display); font-weight: 700; font-size: 1.95rem; line-height: 1.12;
+  letter-spacing: -.022em; color: var(--ink); text-wrap: balance;
+  margin: 92px 0 24px; padding-top: 26px; border-top: 1px solid var(--rule);
+  scroll-margin-top: 80px;
+}
+main h2 .kicker {
+  display: block; font-family: var(--f-mono); font-size: 11px; font-weight: 600;
+  letter-spacing: .18em; text-transform: uppercase; color: var(--accent);
+  margin-bottom: 12px;
+}
+main h3 {
+  font-family: var(--f-display); font-weight: 600; font-size: 1.3rem; line-height: 1.25;
+  letter-spacing: -.012em; color: var(--ink); margin: 54px 0 16px; text-wrap: balance;
+  scroll-margin-top: 80px;
+}
+main h3 .n { font-family: var(--f-mono); font-size: .82em; font-weight: 500; color: var(--accent); margin-right: .5em; }
+main h4 { font-family: var(--f-display); font-weight: 600; font-size: 1.02rem; margin: 34px 0 10px; letter-spacing: -.005em; }
+
+main p { margin: 0 0 18px; }
+main p strong, main li strong { font-weight: 600; color: var(--ink); }
+main em { font-style: italic; }
+
+/* ── Lists ──────────────────────────────────────────────────────────── */
+main ul, main ol { margin: 0 0 20px; padding-left: 1.35em; }
+main li { margin-bottom: 9px; }
+main li::marker { color: var(--faint); font-family: var(--f-mono); font-size: .85em; }
+main ul ul, main ol ol, main ul ol, main ol ul { margin: 9px 0 4px; }
+
+/* ── Inline code & grants ───────────────────────────────────────────── */
+code {
+  font-family: var(--f-mono); font-size: .845em; font-variant-numeric: tabular-nums;
+}
+p code, li code, td code, th code, dd code {
+  background: var(--accent-soft); color: var(--accent-ink);
+  padding: .12em .38em; border-radius: 2px; overflow-wrap: break-word;
+}
+h2 code, h3 code, h4 code { background: none; color: inherit; font-size: .88em; }
+
+/* ── Code blocks ────────────────────────────────────────────────────── */
+pre {
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 3px;
+  padding: 20px 22px; overflow-x: auto; margin: 0 0 24px;
+  max-width: calc(var(--measure) + var(--bleed));
+  box-shadow: var(--shadow);
+}
+pre code { background: none; padding: 0; font-size: 13px; line-height: 1.62; color: var(--ink); white-space: pre; }
+pre.mermaid { background: var(--surface); text-align: center; padding: 26px 22px; }
+
+/* ── Tables ─────────────────────────────────────────────────────────── */
+.tablewrap {
+  max-width: calc(var(--measure) + var(--bleed));
+  overflow-x: auto; margin: 0 0 28px;
+  border: 1px solid var(--rule); border-radius: 3px; background: var(--surface);
+  box-shadow: var(--shadow);
+}
+table { width: 100%; border-collapse: collapse; font-family: var(--f-display); font-size: 13.5px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+thead th {
+  text-align: left; font-weight: 600; font-size: 10.5px; letter-spacing: .13em; text-transform: uppercase;
+  color: var(--faint); padding: 13px 18px; border-bottom: 1px solid var(--rule); white-space: nowrap;
+  background: var(--surface-2);
+}
+tbody td { padding: 13px 18px; border-bottom: 1px solid var(--rule-soft); vertical-align: top; color: var(--muted); }
+tbody tr:last-child td { border-bottom: 0; }
+tbody td:first-child { color: var(--ink); font-weight: 500; }
+tbody td code { font-size: 12px; }
+
+/* ── Blockquote: the prompt ─────────────────────────────────────────── */
+blockquote {
+  margin: 0 0 30px; padding: 30px 32px;
+  background: var(--surface); border: 1px solid var(--rule); border-left: 3px solid var(--accent);
+  border-radius: 3px; box-shadow: var(--shadow);
+  max-width: calc(var(--measure) + 40px);
+}
+blockquote > p:first-child strong { font-family: var(--f-mono); font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--accent); }
+blockquote p { margin-bottom: 14px; }
+blockquote p:last-child { margin-bottom: 0; }
+blockquote ul { margin-bottom: 14px; }
+
+/* ── Pipeline component ─────────────────────────────────────────────── */
+.pipeline { max-width: calc(var(--measure) + var(--bleed)); margin: 0 0 30px; }
+.pipeline .head {
+  font-family: var(--f-mono); font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase;
+  color: var(--faint); padding-bottom: 12px; border-bottom: 1px solid var(--rule); margin-bottom: 0;
+}
+.gate {
+  display: grid; grid-template-columns: 34px 1fr auto; gap: 0 18px; align-items: baseline;
+  padding: 16px 0 16px; border-bottom: 1px solid var(--rule-soft);
+}
+.gate .idx { font-family: var(--f-mono); font-size: 12px; font-weight: 600; color: var(--faint); }
+.gate .name { font-family: var(--f-mono); font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--ink); display: block; margin-bottom: 5px; }
+.gate .cond { font-size: 14.5px; color: var(--muted); line-height: 1.5; }
+.gate .cond code { font-size: 12.5px; }
+.chip {
+  font-family: var(--f-mono); font-size: 10.5px; font-weight: 600; letter-spacing: .12em;
+  padding: 4px 9px; border-radius: 2px; white-space: nowrap;
+}
+.chip.deny  { background: var(--deny-soft);  color: var(--deny);  border: 1px solid color-mix(in srgb, var(--deny) 25%, transparent); }
+.chip.allow { background: var(--allow-soft); color: var(--allow); border: 1px solid color-mix(in srgb, var(--allow) 25%, transparent); }
+.gate.terminal { background: var(--surface-2); padding-left: 14px; padding-right: 14px; margin: 0 -14px; border-bottom: 0; }
+.pipeline .foot { font-size: 13.5px; color: var(--faint); padding-top: 14px; }
+
+/* ── Callout ────────────────────────────────────────────────────────── */
+.note-strong {
+  border-left: 3px solid var(--deny); background: var(--deny-soft);
+  padding: 16px 20px; border-radius: 0 3px 3px 0; margin: 0 0 24px; font-size: 15px; color: var(--ink);
+}
+.note-strong p:last-child { margin-bottom: 0; }
+
+hr { border: 0; border-top: 1px solid var(--rule); margin: 60px 0; max-width: var(--measure); }
+main > hr { display: none; }
+
+/* ── Footer ─────────────────────────────────────────────────────────── */
+.colophon {
+  max-width: calc(var(--measure) + var(--bleed));
+  margin-top: 100px; padding-top: 26px; border-top: 1px solid var(--rule);
+  font-family: var(--f-mono); font-size: 11.5px; letter-spacing: .03em; color: var(--faint); line-height: 1.9;
+}
+.colophon b { color: var(--muted); font-weight: 500; }
+
+/* ── Responsive ─────────────────────────────────────────────────────── */
+@media (max-width: 1080px) {
+  .shell { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0 22px 100px; }
+  .rail {
+    position: static; max-height: none; overflow: visible; padding: 22px 0 0;
+    border-bottom: 1px solid var(--rule); margin-bottom: 8px;
+  }
+  .rail > summary {
+    display: block; cursor: pointer; list-style: none;
+    font-family: var(--f-mono); font-size: 11px; font-weight: 600; letter-spacing: .16em;
+    text-transform: uppercase; color: var(--accent); padding: 8px 0 16px;
+  }
+  .rail > summary::-webkit-details-marker { display: none; }
+  .rail > summary::after { content: " ▸"; }
+  .rail[open] > summary::after { content: " ▾"; }
+  .rail h2 { display: none; }
+  .rail ol { padding-bottom: 20px; }
+  main { padding-top: 24px; }
+  .topbar .here { display: none; }
+  :root { --bleed: 0px; }
+}
+@media (max-width: 620px) {
+  body { font-size: 16px; }
+  .facts div { border-right: 0; padding-right: 0; margin-right: 0; width: 100%; padding-top: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--rule-soft); }
+  .facts div:last-child { border-bottom: 0; }
+  .gate { grid-template-columns: 26px 1fr; }
+  .gate .chip { grid-column: 2; justify-self: start; margin-top: 8px; }
+  blockquote, .anatomy { padding: 22px 20px; }
+  pre { padding: 16px 14px; }
+}
+
+</style>
+<div class="progress"></div>
+<div class="topbar">
+  <span class="mark">Object&#8209;level&#8202;<b>AuthZ</b></span>
+  <span class="here">Part 1 — The question</span>
+</div>
+<div class="shell">
+  <details class="rail" open>
+    <summary>Contents</summary>
+    <h2>Contents</h2>
+<ol>
+<li><a href="#part-1--the-question"><span class="n">Part 1</span>The question</a></li>
+<li><a href="#part-2--interviewers-rubric"><span class="n">Part 2</span>Interviewer's rubric</a></li>
+<li><a href="#part-3--model-answer"><span class="n">Part 3</span>Model answer</a></li>
+<li class="lvl3"><a href="#31-clarifying-questions-first-5-minutes"><span class="n">3.1</span>Clarifying questions</a></li>
+<li class="lvl3"><a href="#32-requirements-and-slos"><span class="n">3.2</span>Requirements and SLOs</a></li>
+<li class="lvl3"><a href="#33-back-of-envelope"><span class="n">3.3</span>Back-of-envelope</a></li>
+<li class="lvl3"><a href="#34-why-pbac-and-why-not-pure-rbac--pure-rebac"><span class="n">3.4</span>Why PBAC, and why not pure RBAC / pure ReBAC</a></li>
+<li class="lvl3"><a href="#35-the-tenancy-model"><span class="n">3.5</span>The tenancy model</a></li>
+<li class="lvl3"><a href="#36-the-grant-algebra"><span class="n">3.6</span>The grant algebra</a></li>
+<li class="lvl3"><a href="#37-two-sided-evaluation-the-core-correction"><span class="n">3.7</span>Two-sided evaluation: the core correction</a></li>
+<li class="lvl3"><a href="#38-sessions-grant-sets-and-tokens"><span class="n">3.8</span>Sessions, grant sets, and tokens</a></li>
+<li class="lvl3"><a href="#39-enforcement-architecture-peppdppippap"><span class="n">3.9</span>Enforcement architecture</a></li>
+<li class="lvl3"><a href="#310-data-model"><span class="n">3.10</span>Data model</a></li>
+<li><a href="#part-4--deep-dives"><span class="n">Part 4</span>Deep dives</a></li>
+<li class="lvl3"><a href="#d1--list-and-search-authorization-the-hardest-part"><span class="n">D1</span>List and search authorization</a></li>
+<li class="lvl3"><a href="#d2--grant-explosion"><span class="n">D2</span>Grant explosion</a></li>
+<li class="lvl3"><a href="#d3--untrusted-code-capability-tokens"><span class="n">D3</span>Untrusted code: capability tokens</a></li>
+<li class="lvl3"><a href="#d4--ai-agents-and-delegated-authority"><span class="n">D4</span>AI agents and delegated authority</a></li>
+<li class="lvl3"><a href="#d5--cache-coherence-and-revocation"><span class="n">D5</span>Cache coherence and revocation</a></li>
+<li class="lvl3"><a href="#d6--public-objects-forks-and-share-links"><span class="n">D6</span>Public objects, forks, and share links</a></li>
+<li class="lvl3"><a href="#d7--conflict-resolution-and-deny-semantics"><span class="n">D7</span>Conflict resolution and deny semantics</a></li>
+<li><a href="#part-5--failure-modes-and-degradation"><span class="n">Part 5</span>Failure modes and degradation</a></li>
+<li><a href="#part-6--rollout-how-you-ship-this-without-an-outage"><span class="n">Part 6</span>Rollout: how you ship this without an outage</a></li>
+<li><a href="#part-7--testing-observability-audit"><span class="n">Part 7</span>Testing, observability, audit</a></li>
+<li><a href="#part-8--trade-offs-cut-lines-and-what-breaks-at-10x"><span class="n">Part 8</span>Trade-offs, cut lines, and what breaks at 10x</a></li>
+<li><a href="#part-9--follow-up-questions-with-model-answers"><span class="n">Part 9</span>Follow-up questions with model answers</a></li>
+<li><a href="#part-10--signals-and-red-flags"><span class="n">Part 10</span>Signals and red flags</a></li>
+<li><a href="#appendix-a--grant-grammar-ebnf"><span class="n">Appendix A</span>Grant grammar</a></li>
+<li><a href="#appendix-b--schema-ddl"><span class="n">Appendix B</span>Schema DDL</a></li>
+<li><a href="#appendix-c--what-carried-over-from-the-grc-design-and-what-broke"><span class="n">Appendix C</span>What carried over from the GRC design, and what broke</a></li>
+</ol>
+  </details>
+  <main>
+<header class="hero">
+  <p class="eyebrow">System design interview · staff level · 60 minutes</p>
+  <h1>The object-level authz interview</h1>
+  <p class="standfirst">A permissions design written for a compliance console, re-aimed at a platform where tenants <em>run untrusted code</em>, publish objects to the open internet, and hand an AI agent the keyboard. Every assumption that held in the first setting breaks in the second — and those breakages are the interview.</p>
+  <dl class="facts">
+    <div><dt>Format</dt><dd>Prompt · rubric · model answer</dd></div>
+    <div><dt>Subject</dt><dd>Cloud dev platform, Replit-shaped</dd></div>
+    <div><dt>Structure</dt><dd>10 parts · 7 deep dives · 3 appendices</dd></div>
+    <div><dt>Adapted from</dt><dd>Object Level Authorization (AuthZ)</dd></div>
+  </dl>
+  <figure class="anatomy">
+    <figcaption class="cap">The unit of authority</figcaption>
+    <div class="str"><span class="tok s1">workspace</span><span class="sep">/</span><span class="tok s2">repl</span><span class="sep">/</span><span class="tok s3">#owner</span><span class="sep">:</span><span class="tok s4">manage</span><span class="lbl">domain</span><span></span><span class="lbl">collection</span><span></span><span class="lbl">selector</span><span></span><span class="lbl">verb</span></div>
+    <p class="note">Four segments, one string — greppable, diffable, printable in an audit log. The selector is the half that decides whether the model survives 200 million objects.</p>
+  </figure>
+</header>
+<h2 id="part-1--the-question"><span class="kicker">Part 1</span> The question</h2>
+<blockquote>
+<p><strong>Prompt (read to the candidate):</strong></p>
+<p>You've joined the platform team at a cloud development platform — think Replit. Users create projects ("repls") that run in sandboxed containers, deploy them to public URLs, attach databases and secrets, invite collaborators, publish templates publicly, and let an AI agent write and run code on their behalf. Individual users have personal accounts; companies buy Teams and Enterprise plans with shared org-owned projects.</p>
+<p>Today, authorization is role-based: a user is an <code>OWNER</code>, <code>EDITOR</code>, or <code>VIEWER</code> on an account, and every service does its own ad-hoc <code>if (user.role === 'OWNER')</code> check. Enterprise customers are now asking for things the model cannot express:</p>
+<ul>
+<li>"Contractors can edit these four repls and nothing else."</li>
+<li>"Our security team can manage who has access to production deployments, but must not be able to read source code."</li>
+<li>"Finance can see billing and compute spend but nothing in the workspace."</li>
+<li>"This repl is owned by Alice; she decides who else can touch it, without filing a ticket with IT."</li>
+</ul>
+<p><strong>Design an object-level, permission-based authorization system (PBAC/ABAC) for this platform and describe how you would roll it out to a live product with tens of millions of users and zero tolerance for a permissions outage.</strong></p>
+<p>Cover: the permission model, where decisions are made and enforced, how permissions are stored and cached, how you authorize <em>list</em> and <em>search</em> endpoints, how the sandboxed container and the AI agent obtain authority, how revocation works, and your migration plan.</p>
+</blockquote>
+<p><strong>Time budget suggested to the candidate:</strong> 10 min requirements and model, 20 min architecture, 20 min deep dives (interviewer picks), 10 min rollout and failure modes.</p>
+<hr />
+<h2 id="part-2--interviewers-rubric"><span class="kicker">Part 2</span> Interviewer's rubric</h2>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Area</th>
+<th>What "meets bar" looks like</th>
+<th>What "exceeds bar" looks like</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Problem framing</strong></td>
+<td>Separates <em>authentication</em>, <em>tenancy isolation</em>, and <em>authorization</em>; states default-deny</td>
+<td>Notices that tenancy isolation must be a <strong>separate, non-overridable</strong> layer, not just another grant</td>
+</tr>
+<tr>
+<td><strong>Permission model</strong></td>
+<td>Proposes a structured grant (resource type + selector + verb) instead of role strings</td>
+<td>Defines a total-ordered conflict resolution, and knows why <code>write</code> must not imply <code>read</code> in storage while operations still bundle them</td>
+</tr>
+<tr>
+<td><strong>Object-level grants</strong></td>
+<td>Per-object ACLs on top of role-derived grants</td>
+<td>Recognizes a subject-side-only grant list cannot express public objects or 200M-object ownership; designs <strong>two-sided</strong> evaluation</td>
+</tr>
+<tr>
+<td><strong>Enforcement point</strong></td>
+<td>Centralized library/SDK at a service facade, not scattered in controllers</td>
+<td>Discusses PEP placement per surface (edge API, workspace container, blob store, DB proxy, deployment CDN) and why the container cannot be a PEP for its own repl</td>
+</tr>
+<tr>
+<td><strong>Hot path performance</strong></td>
+<td>Cache the decision inputs; sub-ms in-process check</td>
+<td>Amortizes: session hydrate once, capability token for the workspace socket, no PDP call per keystroke</td>
+</tr>
+<tr>
+<td><strong>List/search</strong></td>
+<td>Knows post-filtering is wrong for pagination</td>
+<td>Designs index-time denormalization of principal sets with a bounded fan-out and a read-your-writes overlay</td>
+</tr>
+<tr>
+<td><strong>Revocation</strong></td>
+<td>Cache invalidation on role/ownership change</td>
+<td>States an explicit revocation SLA, separates <em>soft</em> (eventual) from <em>hard</em> (immediate, fail-closed) revocation, and kills live sockets/containers/signed URLs</td>
+</tr>
+<tr>
+<td><strong>Untrusted code</strong></td>
+<td>Doesn't put the user's session token in the container</td>
+<td>Short-lived, audience-bound, per-repl capability tokens brokered outside the sandbox, renewed over a supervisor channel</td>
+</tr>
+<tr>
+<td><strong>Agent delegation</strong></td>
+<td>Agent acts as the user with reduced scope</td>
+<td>Explicit <code>actor</code> chain, server-side re-derivation of the downscope, verbs the agent can never hold</td>
+</tr>
+<tr>
+<td><strong>Rollout</strong></td>
+<td>Feature flag + gradual rollout</td>
+<td>Shadow-mode divergence harness with a quantitative exit criterion, per-endpoint enforcement flags, kill switch, reconciliation job</td>
+</tr>
+<tr>
+<td><strong>Failure</strong></td>
+<td>Fail closed</td>
+<td>Differentiates degradation per verb; read may degrade, <code>manage</code> never does</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Automatic concerns:</strong> proposes putting all grants in a JWT and calling revocation "solved by short expiry" without discussing the window; post-filters a paginated list; makes tenancy just another wildcard grant; no default-deny statement; treats <code>manage</code> as implying <code>write</code>.</p>
+<hr />
+<h2 id="part-3--model-answer"><span class="kicker">Part 3</span> Model answer</h2>
+<h3 id="31-clarifying-questions-first-5-minutes"><span class="n">3.1</span> Clarifying questions (first 5 minutes)</h3>
+<p>A strong candidate spends real time here, because three answers change the architecture:</p>
+<ol>
+<li><strong>Is the object space enumerable per user?</strong> <em>(Answer: no.)</em> A power user owns thousands of repls; an org owns hundreds of thousands. This kills any design that materializes one grant row per (user, object).</li>
+<li><strong>Are there anonymous readers?</strong> <em>(Answer: yes — public repls, published templates, and deployed apps are internet-facing.)</em> This kills any design where authority lives only in the subject's grant list.</li>
+<li><strong>Who calls the authorization API?</strong> <em>(Answer: our own services, </em>and also<em> code we don't trust — user code in the sandbox, and an AI agent.)</em> This forces capability-style, short-lived, downscoped credentials rather than one ambient session token.</li>
+<li><strong>What's the consistency requirement on revocation?</strong> <em>(Answer: offboarding and abuse-quarantine must be effectively immediate; adding a collaborator can be eventually consistent within seconds.)</em></li>
+<li><strong>Do customers author their own policy?</strong> <em>(Answer: eventually — custom roles and per-object sharing are the product ask.)</em> So the model must be data, not code.</li>
+<li><strong>What's out of scope?</strong> Authentication/SSO/SCIM provisioning, network policy, secrets encryption at rest, and the sandbox escape surface itself. I'll assume an authenticated principal arrives with a verified identity.</li>
+</ol>
+<h3 id="32-requirements-and-slos"><span class="n">3.2</span> Requirements and SLOs</h3>
+<p><strong>Functional</strong></p>
+<ul>
+<li>Grants are expressible at the <strong>object</strong> level, at the <strong>collection</strong> level, and by <strong>rule</strong> (e.g. "everything I own").</li>
+<li>Verbs are <strong>orthogonal</strong>: <code>read</code>, <code>write</code>, <code>execute</code>, <code>manage</code>. Holding one never implies another.</li>
+<li><code>execute</code> is separate from <code>write</code> because running code <strong>spends money</strong> and can exfiltrate secrets; a reviewer may edit without being allowed to burn the org's compute budget.</li>
+<li><code>manage</code> (grant/revoke access to an object) is separate from <code>read</code> because "IT can hand out access to the policy set without reading the policies" is a real enterprise requirement — and its mirror, "the owner of this repl can invite collaborators", is the self-serve product feature.</li>
+<li>Delegation: an object owner can grant a subset of their own authority; never a superset.</li>
+<li>Every decision is auditable: subject, actor chain, object, verb, decision, and <em>the rule that decided it</em>.</li>
+</ul>
+<p><strong>Non-functional</strong></p>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>SLO</th>
+<th>Target</th>
+<th>Note</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Decision latency (in-process, warm)</td>
+<td>p50 &lt; 50µs, p99 &lt; 500µs</td>
+<td>It is a data-structure lookup, not an RPC</td>
+</tr>
+<tr>
+<td>Session hydration (cold, per request)</td>
+<td>p99 &lt; 3 ms</td>
+<td>One Redis GET; MySQL fallback p99 &lt; 40 ms</td>
+</tr>
+<tr>
+<td>Added latency to an API request</td>
+<td>p99 &lt; 2 ms</td>
+<td>Budget for the whole authz stage</td>
+</tr>
+<tr>
+<td>Soft revocation (collaborator removed)</td>
+<td>p99 &lt; 1 s, hard bound 5 s</td>
+<td>Pub/sub invalidate + TTL floor</td>
+</tr>
+<tr>
+<td>Hard revocation (offboard, abuse, compromised token)</td>
+<td>&lt; 1 s to new requests, &lt; 30 s to live sockets and running containers</td>
+<td>Includes killing capability-token renewal</td>
+</tr>
+<tr>
+<td>Availability of the decision path</td>
+<td>99.99%+, strictly higher than any service that depends on it</td>
+<td>It is on every request; it must not be a new SPOF</td>
+</tr>
+<tr>
+<td>Correctness</td>
+<td>Zero <em>false allow</em> tolerance; false denies are pageable but survivable</td>
+<td>Asymmetric — design accordingly</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Default deny.</strong> Absence of a matching allow is a deny. There is no "allow by default in dev" mode; that flag will reach production.</p>
+<h3 id="33-back-of-envelope"><span class="n">3.3</span> Back-of-envelope</h3>
+<p>Assume, and state that these are assumptions:</p>
+<ul>
+<li>40M registered accounts, ~3M DAU, ~250k peak concurrent workspace sessions.</li>
+<li>~200M repls; ~1% public.</li>
+<li>Peak authenticated API traffic: ~150k rps. Each request makes ~1.7 authorization decisions (route guard + object check) → <strong>~250k decisions/sec</strong>.</li>
+<li>IDE traffic (file writes, LSP, terminal keystrokes) is one to two orders of magnitude larger. <strong>This traffic must never reach the PDP</strong>, which is the single most important performance decision in the design (see <a href="#d3--untrusted-code-capability-tokens">D3</a>).</li>
+</ul>
+<p>Sizing:</p>
+<ul>
+<li>Grant set per (subject, scope): p50 ~12 grants, p99 ~200, hard cap 2,000 (over cap → compress to rules, alert).</li>
+<li>Serialized grant set: p50 ~600 B, p99 ~8 KB.</li>
+<li>Active sessions: ~6M × ~500 B session record = <strong>~3 GB</strong>; grant sets ~4M distinct × ~1 KB = <strong>~4 GB</strong>. Both fit comfortably in a modest Redis cluster with room for 3–4x headroom.</li>
+<li>Decision throughput: 250k/s spread over ~2,000 service processes = 125 decisions/sec/process against an in-memory structure. Free.</li>
+<li>Redis load: only session hydration and grant-set fetches, both cached in-process for 5 s → effective Redis QPS ≈ 150k rps ÷ (5 s reuse) ≈ <strong>~30k rps</strong>, trivially served.</li>
+</ul>
+<p>The whole point of the numbers: <strong>the decision is cheap; the inputs are the expensive part; therefore cache the inputs, not the decisions.</strong> Caching decisions (subject × object × verb) has an unbounded key space and a nasty invalidation story. Caching inputs (subject's grant set, object's ACL) has a small key space and an obvious invalidation trigger.</p>
+<h3 id="34-why-pbac-and-why-not-pure-rbac--pure-rebac"><span class="n">3.4</span> Why PBAC, and why not pure RBAC / pure ReBAC</h3>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Model</th>
+<th>What it says</th>
+<th>Why it isn't enough alone</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>RBAC</strong></td>
+<td>"Alice is an Editor"</td>
+<td>Editor of <em>what</em>? Cannot express per-object grants without a role per object, which is role explosion.</td>
+</tr>
+<tr>
+<td><strong>Pure ABAC/policy engine (OPA-style)</strong></td>
+<td>"Allow if <code>subject.dept == resource.dept</code>"</td>
+<td>Excellent for conditions, terrible for <em>enumeration</em> — cannot answer "list everything Alice can read" without evaluating policy against every object. Query-side authorization dies.</td>
+</tr>
+<tr>
+<td><strong>Pure ReBAC (Zanzibar/SpiceDB/OpenFGA)</strong></td>
+<td>"Alice is <code>editor</code> of <code>repl:123</code>; <code>repl:123</code> is in <code>folder:x</code>"</td>
+<td>The right model for the <em>object graph</em> (owners, collaborators, folder inheritance, forks). But every check is a graph traversal against an external service, and role-derived org-wide authority ("all auditors read all repls in this org") becomes a wide fan-out. Also a hard operational dependency and a nontrivial consistency model.</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>The answer is a hybrid, and being explicit about which half does what is the main design insight:</strong></p>
+<ul>
+<li><strong>Subject-side (PBAC grant set):</strong> role-derived, scope-wide authority. Small, enumerable, cached with the session. Answers "what classes of object can this principal touch in this scope?"</li>
+<li><strong>Object-side (ReBAC-ish ACL):</strong> ownership, collaborator lists, share links, public flags, folder inheritance. Lives with the object, scales with the object count, not the user count. Answers "who, specifically, has been given authority on this object?"</li>
+</ul>
+<p>A decision consults both. This is not fence-sitting; it falls directly out of the cardinality analysis: you cannot put 200M objects in a token, and you cannot put 40M principals in an object.</p>
+<p><strong>Build vs. buy:</strong> if starting greenfield, run the object-side on OpenFGA/SpiceDB rather than hand-rolling a relationship store — you get consistency tokens and a tested check API. In an existing codebase with an existing ACL table, wrap the table behind the same interface and keep the option open. Say this out loud in the interview; "I'd build all of it" is a weaker answer than knowing the boundary where a Zanzibar-style store earns its operational cost.</p>
+<h3 id="35-the-tenancy-model"><span class="n">3.5</span> The tenancy model</h3>
+<pre class="mermaid">flowchart TD
+    ORG[&quot;Organization&lt;br/&gt;&lt;i&gt;contracting entity, billing, SSO domain&lt;/i&gt;&quot;]
+    T1[&quot;Tenant Account&lt;br/&gt;&lt;i&gt;prod / sandbox / region — hard isolation boundary&lt;/i&gt;&quot;]
+    T2[&quot;Tenant Account&quot;]
+    W1[&quot;Workspace (OU)&lt;br/&gt;&lt;i&gt;team, department; nestable&lt;/i&gt;&quot;]
+    W2[&quot;Workspace (OU)&quot;]
+    C1[&quot;Child Workspace&quot;]
+    C2[&quot;Child Workspace&quot;]
+    P[&quot;Personal Scope&lt;br/&gt;&lt;i&gt;every user has exactly one&lt;/i&gt;&quot;]
+    R[&quot;Objects: repls, deployments,&lt;br/&gt;secrets, databases, templates&quot;]
+
+    ORG --&gt; T1
+    ORG --&gt; T2
+    T1 --&gt; W1
+    T1 --&gt; W2
+    W1 --&gt; C1
+    W1 --&gt; C2
+    C1 --&gt; R
+    P --&gt; R</pre>
+<p>Rules:</p>
+<ol>
+<li><strong>Tenant account is a hard isolation boundary.</strong> No grant, no role, not even org admin, crosses it implicitly. Cross-tenant access requires an explicit, audited federation object. Tenancy is enforced <em>before</em> and <em>independently of</em> the grant evaluation — it is a filter on the data path (every query carries <code>tenant_id</code>), not a permission you can be granted around. This is the single most important structural rule; the most damaging authz bugs in multi-tenant systems are tenancy leaks, not permission bugs.</li>
+<li><strong>Workspaces (organizational units) nest.</strong> Parent sees down; child sees only what the parent explicitly shares down; siblings are isolated. Ancestry is materialized (closure table or <code>path</code> column) so "visible workspace set" is one indexed read, not a recursive walk per request.</li>
+<li><strong>Personal scope</strong> is a first-class scope with exactly one member, so personal repls and org repls go through <em>identical</em> code. No <code>if (isPersonal)</code> branch anywhere — that branch is where the bugs live.</li>
+</ol>
+<p><strong>The place where the source design breaks, and the fix.</strong> The GRC design says: <em>one session token = one organizational unit; if you need two, hold two tokens.</em> That is a clean model and correct for a compliance console where a user works in one business unit at a time. It does not survive a dev platform's UX: the Replit dashboard shows your personal repls and every team's repls in a single list, and the answer "log in twice" is not shippable.</p>
+<p>The fix keeps the property that actually mattered (no ambiguity on writes) while dropping the one that didn't (one scope per token):</p>
+<ul>
+<li>A session carries a <strong>set of scopes</strong> with a <strong>separate grant bucket per scope</strong>. Grants never merge across scopes.</li>
+<li><strong>Read/aggregate endpoints</strong> may fan out across the session's scopes; results are labeled with their scope.</li>
+<li><strong>Every mutating request must name exactly one scope</strong> (<code>X-Scope: t_acme</code> header, or an unambiguous scope derived from the object). If the scope is missing or ambiguous, the request is rejected with <code>409 SCOPE_REQUIRED</code> — never guessed.</li>
+<li>Audit records the resolved scope on every write.</li>
+</ul>
+<p>This preserves clean attribution and prevents confused-deputy across scopes, without forcing N logins. Call the trade-off honestly: a multi-scope token has a larger blast radius if stolen, mitigated by binding the token to a device/DPoP key and by the fact that hard revocation is per-subject, not per-token.</p>
+<h3 id="36-the-grant-algebra"><span class="n">3.6</span> The grant algebra</h3>
+<p>A grant is a string — human-readable, greppable, diffable in a PR, printable in an audit log:</p>
+<pre><code>&lt;domain&gt;/&lt;collection&gt;/&lt;selector&gt;:&lt;verb&gt;
+</code></pre>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Meaning</th>
+<th>Examples</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>domain</code></td>
+<td>Product area / bounded context</td>
+<td><code>workspace</code>, <code>deploy</code>, <code>data</code>, <code>org</code>, <code>billing</code>, <code>hub</code>, <code>agent</code></td>
+</tr>
+<tr>
+<td><code>collection</code></td>
+<td>Object type owned by a capability in that domain</td>
+<td><code>repl</code>, <code>deployment</code>, <code>domain</code>, <code>secret</code>, <code>database</code>, <code>member</code>, <code>template</code></td>
+</tr>
+<tr>
+<td><code>selector</code></td>
+<td>Which objects</td>
+<td><code>123</code>, <code>*</code>, <code>1,2,3</code>, <code>~9</code>, <code>@</code>, <code>#owner</code>, <code>#collaborator</code>, <code>[env=prod]</code></td>
+</tr>
+<tr>
+<td><code>verb</code></td>
+<td><code>read</code> | <code>write</code> | <code>execute</code> | <code>manage</code></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Selectors:</strong></p>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Selector</th>
+<th>Syntax</th>
+<th>Meaning</th>
+<th>Cardinality</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Specific</td>
+<td><code>r_123</code></td>
+<td>Exactly this object</td>
+<td>O(1)</td>
+</tr>
+<tr>
+<td>Set</td>
+<td><code>r_1,r_5,r_9</code></td>
+<td>These objects (cap: 100 per grant)</td>
+<td>O(n)</td>
+</tr>
+<tr>
+<td>Wildcard</td>
+<td><code>*</code></td>
+<td>All objects of this collection <strong>in this scope</strong></td>
+<td>O(1)</td>
+</tr>
+<tr>
+<td>Exclusion</td>
+<td><code>~r_9,r_10</code></td>
+<td><strong>Deny</strong> on these objects (see <a href="#d7--conflict-resolution-and-deny-semantics">D7</a>)</td>
+<td>O(n)</td>
+</tr>
+<tr>
+<td>Collection</td>
+<td><code>@</code></td>
+<td>Operations on the collection itself — create, bulk import, list-all</td>
+<td>O(1)</td>
+</tr>
+<tr>
+<td>Rule</td>
+<td><code>#owner</code>, <code>#collaborator</code>, <code>#assignee</code></td>
+<td>Objects whose ACL relates the subject this way — evaluated against object state, not enumerated</td>
+<td>O(1) to store</td>
+</tr>
+<tr>
+<td>Attribute</td>
+<td><code>[env=prod]</code>, <code>[tag=pci]</code></td>
+<td>Objects carrying this attribute; v2, requires the attribute be immutable-ish and indexed</td>
+<td>O(1) to store</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Examples that map to the interview prompt's customer asks:</strong></p>
+<pre><code># &quot;Contractors can edit these four repls and nothing else.&quot;
+workspace/repl/r_11,r_12,r_13,r_14:read
+workspace/repl/r_11,r_12,r_13,r_14:write
+
+# &quot;Security manages access to production deployments but cannot read source.&quot;
+deploy/deployment/[env=prod]:manage
+deploy/deployment/[env=prod]:read          # metadata only; source lives in workspace/*
+# ...and NOT workspace/repl/*:read — the point of orthogonal verbs
+
+# &quot;Finance sees billing, nothing else.&quot;
+billing/subscription/*:read
+billing/usage/*:read
+
+# &quot;Alice owns this repl and decides who else touches it.&quot;
+workspace/repl/#owner:read
+workspace/repl/#owner:write
+workspace/repl/#owner:execute
+workspace/repl/#owner:manage
+
+# Everyone in the workspace can create repls, but only leads can create prod deployments.
+workspace/repl/@:write
+deploy/deployment/@:write                  # granted to TEAM_LEAD only
+
+# Quarantine an abusive project without touching anyone's roles.
+workspace/repl/~r_666:read                 # deny wins over any allow
+</code></pre>
+<p><strong>Why the <code>#owner</code> rule selector is load-bearing.</strong> Without it, "Alice can manage the 4,000 repls she owns" is 16,000 grant rows that must be written on every create and deleted on every transfer. With it, it is four grants that never change, evaluated at decision time against the object's <code>owner_id</code>. This is the mechanism that makes the grant set O(roles), not O(objects) — and it is the direct fix for the "grant payload size explosion" risk in the source design.</p>
+<p><strong>Grants are additive within a verb, and evaluation never merges verbs.</strong> <code>manage</code> does not confer <code>read</code>. To avoid nonsense states in the UI (a file you may write but not read), <em>operations</em> declare grant <strong>sets</strong>: <code>openEditor</code> requires <code>{repl:read, repl:write}</code>; role templates always bundle sensibly. Storage stays orthogonal; UX stays sane.</p>
+<h3 id="37-two-sided-evaluation-the-core-correction"><span class="n">3.7</span> Two-sided evaluation: the core correction</h3>
+<p>The single most important structural change from the source design. A subject-side grant list alone cannot express:</p>
+<ul>
+<li><strong>Public objects.</strong> 2M public repls readable by anyone, including anonymous users with no session at all. You cannot enumerate them in every user's grant list.</li>
+<li><strong>Per-object collaborator lists.</strong> Alice invites Bob to <code>r_123</code>. Under subject-side-only, that write must find and mutate Bob's grant set — and every one of Bob's live sessions. Under object-side, it's one row on the object; Bob's next check sees it.</li>
+</ul>
+<p>So the decision is a pipeline over four inputs, with a <strong>total order</strong> and deny precedence:</p>
+<div class="pipeline">
+  <div class="head">can(principal, object, verb) — evaluated in order, first match wins</div>
+  <div class="gate"><div class="idx">0</div><div><span class="name">Tenancy gate</span>
+    <span class="cond">Is the object inside a tenant this principal belongs to? A miss is a security event, not a 403 — and no grant, role, or admin flag can appeal it.</span></div>
+    <div class="chip deny">DENY · tenancy_violation</div></div>
+  <div class="gate"><div class="idx">1</div><div><span class="name">Platform deny</span>
+    <span class="cond">Account suspended, object quarantined, legal hold, export-control block, or a billing hard-stop (blocks <code>execute</code>, never <code>read</code>).</span></div>
+    <div class="chip deny">DENY · platform_deny</div></div>
+  <div class="gate"><div class="idx">2</div><div><span class="name">Explicit deny</span>
+    <span class="cond">A subject-side exclusion (<code>~id</code>) or an object-side block entry matches. Specificity never rescues an allow from a deny.</span></div>
+    <div class="chip deny">DENY · explicit_deny</div></div>
+  <div class="gate"><div class="idx">3</div><div><span class="name">Scope gate</span>
+    <span class="cond">Object&#8217;s scope is in the session&#8217;s scope set, or is a descendant of one where the principal holds the verb. A miss falls through to the public path only.</span></div>
+    <div class="chip">↓ fall through</div></div>
+  <div class="gate"><div class="idx">4</div><div><span class="name">Allow — any of four</span>
+    <span class="cond"><b>a.</b> subject grant matches <code>domain/collection/selector:verb</code> &nbsp;· &nbsp;<b>b.</b> object ACL entry (owner, collaborator, group, share link) &nbsp;· &nbsp;<b>c.</b> object is public and the verb is <code>read</code> &nbsp;· &nbsp;<b>d.</b> an active on-behalf-of delegation covers it</span></div>
+    <div class="chip allow">ALLOW</div></div>
+  <div class="gate terminal"><div class="idx">5</div><div><span class="name">Default</span>
+    <span class="cond">Nothing matched. Absence of an allow is a deny — there is no permissive mode, in any environment.</span></div>
+    <div class="chip deny">DENY · no_matching_grant</div></div>
+  <div class="foot">Every terminal emits a decision record carrying the id of the rule that decided it.</div>
+</div>
+<p>Two properties worth defending out loud:</p>
+<ol>
+<li><strong>Deny precedes allow, unconditionally.</strong> The source design contains a contradiction — it says <em>"Allows override denies"</em> and also <em>"exclusions override inclusions."</em> Both cannot hold. Deny must win, or offboarding, abuse quarantine, legal hold, and billing hard-stops become inexpressible, and a single over-broad wildcard grant defeats every safety control you have. Specificity does <strong>not</strong> rescue an allow from a deny. (If a product need arises for "deny except for this one person", model it as <em>narrowing the deny's selector</em>, never as an overriding allow — one direction of precedence, always.)</li>
+<li><strong>The tenancy gate is not a grant.</strong> It is not overridable by super-admin in the normal path. Support access to a customer tenant goes through an explicit, time-boxed, customer-visible break-glass grant that creates a federation record — not through a boolean on the principal. "Super admin bypasses everything" is how a support tool becomes the incident.</li>
+</ol>
+<h3 id="38-sessions-grant-sets-and-tokens"><span class="n">3.8</span> Sessions, grant sets, and tokens</h3>
+<p><strong>Opaque session tokens over JWTs.</strong> Same conclusion as the source design, same reasoning, and it's the right call here for an additional reason: on this platform, tokens end up near untrusted code, so instant revocation is not a nice-to-have.</p>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>JWT</th>
+<th>Opaque session</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Claims frozen until expiry</td>
+<td>Grants updated in place; next request sees them</td>
+</tr>
+<tr>
+<td>Revocation needs a blocklist (which is... a session store)</td>
+<td>Delete the record</td>
+</tr>
+<tr>
+<td>Size grows with grant count</td>
+<td>Fixed-size ID</td>
+</tr>
+<tr>
+<td>Verification is local and free</td>
+<td>One cache read (amortized to ~0 by an in-process TTL cache)</td>
+</tr>
+</tbody>
+</table></div>
+<p>The honest counterpoint to raise before the interviewer does: a JWT with a 60-second TTL plus a refresh token gets you most of the way with no store on the hot path. It's a reasonable design. It loses on the 60-second revocation window — unacceptable when the credential can be scraped out of a container by user code — and it loses on grant-size, since a token in an HTTP header has a hard practical ceiling around 8 KB and enterprise grant sets exceed it.</p>
+<p><strong>The important structural change: separate the session from the grant set.</strong></p>
+<p>The source design updates grants by looping over the user's sessions and rewriting each one. That is O(sessions) write amplification per permission change, and it races: a session created mid-loop gets stale grants. Instead, store them separately and have the session point at the grant set:</p>
+<pre><code>KEY   sess:{sha256(token)}                        TTL 30d, sliding
+VALUE {
+        &quot;sub&quot;:       &quot;u_alice&quot;,
+        &quot;scopes&quot;:    [&quot;u_alice&quot;, &quot;t_acme&quot;],
+        &quot;default&quot;:   &quot;t_acme&quot;,
+        &quot;auth_time&quot;: 1755400000,
+        &quot;amr&quot;:       [&quot;pwd&quot;, &quot;otp&quot;],
+        &quot;device&quot;:    &quot;dev_9fj2&quot;,          // token bound to device key (DPoP)
+        &quot;gs_ver&quot;:    { &quot;u_alice&quot;: 41, &quot;t_acme&quot;: 118 }
+      }
+
+KEY   gs:{sub}:{scope}                            TTL 24h
+VALUE { &quot;ver&quot;: 118,
+        &quot;grants&quot;: [
+          &quot;workspace/repl/*:read&quot;,
+          &quot;workspace/repl/#owner:write&quot;,
+          &quot;workspace/repl/#owner:manage&quot;,
+          &quot;workspace/repl/#owner:execute&quot;,
+          &quot;workspace/repl/@:write&quot;,
+          &quot;deploy/deployment/[env=staging]:write&quot;,
+          &quot;data/secret/~s_root:read&quot;
+        ] }
+
+KEY   gsver:{sub}:{scope}                          no TTL, monotonic counter
+VALUE 118
+
+KEY   kill:{sub}                                   TTL 30d
+VALUE epoch_seconds        // hard revocation tombstone; any session older → 401
+</code></pre>
+<p>Consequences:</p>
+<ul>
+<li>One permission change = <strong>one</strong> write (<code>gs:</code> + bump <code>gsver:</code>), regardless of how many sessions or devices the user has. No loop, no race.</li>
+<li>A session's <code>gs_ver</code> older than <code>gsver:</code> means "refetch", so a stale session self-heals rather than serving stale authority.</li>
+<li>Hard revocation is a single <code>kill:{sub}</code> write that invalidates every session everywhere, checked on hydrate.</li>
+<li>Durable backing in MySQL (<code>sessions</code>, <code>user_permissions</code>) exactly as in the source design: Redis miss → MySQL → rehydrate. MySQL miss → 401.</li>
+</ul>
+<p><strong>Grant-set derivation</strong> is a pure function, recomputed rather than incrementally patched (incremental patching of a permission set drifts, and drift in this system is a security incident):</p>
+<pre><code class="language-sql">SELECT grant_str
+FROM   user_permissions
+WHERE  user_id  = :sub
+  AND  scope_id = :scope
+  AND  revoked_at IS NULL
+  AND  (expires_at IS NULL OR expires_at &gt; NOW())
+UNION
+SELECT rpt.grant_str
+FROM   user_roles ur
+JOIN   role_permission_templates rpt ON rpt.role_id = ur.role_id
+WHERE  ur.user_id  = :sub
+  AND  ur.scope_id = :scope
+  AND  ur.revoked_at IS NULL;
+</code></pre>
+<p>A nightly reconciliation job recomputes every active grant set and alerts on any diff against the cache. Drift means a bug in the invalidation path, and you want to find it before an auditor does.</p>
+<h3 id="39-enforcement-architecture-peppdppippap"><span class="n">3.9</span> Enforcement architecture (PEP/PDP/PIP/PAP)</h3>
+<pre class="mermaid">sequenceDiagram
+    autonumber
+    participant C as Client
+    participant E as Edge / API GW
+    participant S as Service (PEP)
+    participant SDK as AuthZ SDK (PDP, in-process)
+    participant R as Redis
+    participant DB as MySQL
+    participant O as Object ACL store
+
+    C-&gt;&gt;E: request + opaque session token (+ X-Scope)
+    E-&gt;&gt;E: terminate TLS, rate limit, strip client-supplied authz headers
+    E-&gt;&gt;S: forward with token
+    S-&gt;&gt;SDK: hydrate(token)
+    SDK-&gt;&gt;SDK: in-process cache hit? (5s TTL, keyed by token hash + gs_ver)
+    alt miss
+        SDK-&gt;&gt;R: GET sess:{h(token)}, gs:{sub}:{scope}, kill:{sub}
+        alt Redis miss
+            SDK-&gt;&gt;DB: load session + recompute grant set
+            SDK-&gt;&gt;R: rehydrate
+        end
+    end
+    SDK--&gt;&gt;S: AuthContext (AsyncLocalStorage)
+    S-&gt;&gt;SDK: require([&quot;workspace/repl/r_123:write&quot;])
+    SDK-&gt;&gt;O: object ACL + attrs for r_123 (batched, request-cached)
+    SDK--&gt;&gt;S: ALLOW (rule: acl:collaborator) / DENY
+    S-&gt;&gt;S: business logic
+    S--&gt;&gt;C: 200 / 403 + deny reason code</pre>
+<p><strong>Where the PEP lives:</strong> at the <strong>facade/service-operation boundary</strong>, not in controllers and not at the ORM. Same conclusion as the source design, and the reasoning is sound: an operation is the unit that has a nameable authorization contract. <code>submitApproval(id)</code> — or here, <code>publishDeployment(id)</code> — declares the grants it needs; the reads it performs internally are <em>part of what the operation means</em> and are covered by the entry-point check. Enforcing at the ORM instead produces thousands of unnameable checks and a system nobody can reason about; enforcing at the controller misses every internal caller.</p>
+<p>Two rules that keep this from rotting:</p>
+<ol>
+<li><strong>Internal (unchecked) methods are explicitly named</strong> — <code>policiesFacade.internal.get(id)</code> in the source design — so an unauthorized read is <em>visible in the diff</em>, not implied by a missing decorator. Add a CI lint that flags new <code>internal.*</code> call sites for review.</li>
+<li><strong>Repositories are unreachable from outside the facade.</strong> Enforce with module boundaries/lint, not convention. Every authorization system dies the same death: someone adds a new endpoint that queries the table directly.</li>
+</ol>
+<p><strong>Per-surface enforcement points</strong> — the part specific to this product:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Surface</th>
+<th>PEP</th>
+<th>Authority carried</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Public REST/GraphQL API</td>
+<td>Service facade + SDK</td>
+<td>Session token → grant set</td>
+</tr>
+<tr>
+<td>IDE websocket (file ops, LSP, terminal)</td>
+<td>Workspace broker at connection setup</td>
+<td>Capability token, checked <strong>once</strong> at connect, not per message</td>
+</tr>
+<tr>
+<td>Sandbox container</td>
+<td><strong>Not a PEP.</strong> The container is untrusted.</td>
+<td>Capability token minted outside, scoped to one repl</td>
+</tr>
+<tr>
+<td>Blob/object storage (file contents, artifacts)</td>
+<td>Signed URLs, short TTL, per-object</td>
+<td>Never a bearer token that lists a bucket</td>
+</tr>
+<tr>
+<td>Deployment ingress (the user's public app)</td>
+<td>No authz — anonymous by design</td>
+<td>Isolation is network + tenancy, not PBAC</td>
+</tr>
+<tr>
+<td>DB proxy (per-repl database)</td>
+<td>Proxy issues per-repl credentials</td>
+<td>Credential scoped to one logical DB</td>
+</tr>
+<tr>
+<td>Admin/support console</td>
+<td>Separate PEP, break-glass flow, always dual-logged</td>
+<td>Time-boxed federation grant</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>SDK ergonomics</strong> (carried over from the source design, which gets this right): a static SDK over <code>AsyncLocalStorage</code>, so context is ambient and no code passes <code>ctx</code> through fifteen call frames.</p>
+<pre><code class="language-ts">// Simple case: grants derivable from arguments.
+@RequiresGrants((replId: string) =&gt; [`workspace/repl/${replId}:write`])
+async renameRepl(replId: string, name: string): Promise&lt;Repl&gt; { /* ... */ }
+
+// Complex case: grants depend on data you must fetch first.
+async transferRepl(replId: string, targetScopeId: string): Promise&lt;void&gt; {
+  AuthzSDK.require([`workspace/repl/${replId}:manage`]);        // 1. from args
+
+  const repl = await this.repls.internal.get(replId);           // 2. fetch
+
+  AuthzSDK.require([                                            // 3. from data
+    `workspace/repl/@:write`,          // may create in target
+    `billing/subscription/${targetScopeId}:write`,   // target scope pays for it
+  ], { scope: targetScopeId });
+
+  await this.repls.transfer(replId, targetScopeId);             // 4. proceed
+}
+
+// Conditional elevation.
+@RequiresGrants((id: string) =&gt; [`deploy/deployment/${id}:write`])
+async updateDeployment(id: string, dto: UpdateDeploymentDto): Promise&lt;void&gt; {
+  const d = await this.deployments.internal.get(id);
+  if (dto.customDomain &amp;&amp; dto.customDomain !== d.customDomain) {
+    AuthzSDK.require([`deploy/domain/@:manage`]);  // DNS changes need more
+  }
+  // ...
+}
+
+// Spending money requires two grants — one for the action, one for the budget.
+@RequiresGrants((replId: string) =&gt; [
+  `workspace/repl/${replId}:execute`,
+  `billing/credit/@:execute`,
+])
+async startWorkspace(replId: string): Promise&lt;WorkspaceHandle&gt; { /* ... */ }
+</code></pre>
+<p>Testing stays trivial because context is injectable:</p>
+<pre><code class="language-ts">await AuthzSDK.run({ sub: 'u_bob', scopes: ['t_acme'],
+                     grants: { t_acme: ['workspace/repl/r_1:read'] } }, async () =&gt; {
+  await expect(facade.renameRepl('r_1', 'x')).rejects.toThrow(ForbiddenException);
+});
+</code></pre>
+<h3 id="310-data-model"><span class="n">3.10</span> Data model</h3>
+<pre class="mermaid">erDiagram
+    organizations ||--o{ tenant_accounts : contains
+    tenant_accounts ||--o{ scopes : contains
+    scopes ||--o{ scopes : parent_of
+    scopes ||--o{ user_roles : scoped_to
+    scopes ||--o{ user_permissions : scoped_to
+    scopes ||--o{ sessions : authenticated_to
+    scopes ||--o{ objects : owns
+    roles ||--o{ role_permission_templates : defines
+    roles ||--o{ user_roles : assigned_via
+    objects ||--o{ object_acl : has
+    objects ||--o{ object_attributes : has
+    sessions ||--o{ delegations : parent_of
+
+    organizations {
+        uuid id PK
+        string name
+    }
+    tenant_accounts {
+        uuid id PK
+        uuid org_id FK
+        string environment
+    }
+    scopes {
+        uuid id PK
+        uuid tenant_id FK
+        uuid parent_id FK &quot;nullable, self-ref&quot;
+        string kind &quot;personal | workspace&quot;
+        string path &quot;materialized ancestry&quot;
+    }
+    roles {
+        uuid id PK
+        uuid tenant_id FK &quot;null for system roles&quot;
+        string name
+        boolean is_system
+    }
+    role_permission_templates {
+        uuid id PK
+        uuid role_id FK
+        string grant_str &quot;workspace/repl/*:read&quot;
+    }
+    user_roles {
+        uuid id PK
+        uuid user_id FK
+        uuid role_id FK
+        uuid scope_id FK
+        timestamp revoked_at &quot;nullable&quot;
+    }
+    user_permissions {
+        uuid id PK
+        uuid user_id FK
+        uuid scope_id FK
+        uuid role_id FK &quot;nullable for ad-hoc&quot;
+        string grant_str
+        string source_type &quot;ownership | invite | scim&quot;
+        timestamp expires_at &quot;nullable&quot;
+        timestamp revoked_at &quot;nullable&quot;
+    }
+    objects {
+        string id PK
+        uuid tenant_id FK
+        uuid scope_id FK
+        string collection &quot;repl | deployment | secret&quot;
+        string owner_id
+        string visibility &quot;private | link | public&quot;
+        timestamp quarantined_at &quot;nullable&quot;
+    }
+    object_acl {
+        uuid id PK
+        string object_id FK
+        string principal &quot;u_x | g_y | link_z | public&quot;
+        string verb
+        string origin &quot;owner | invite | inherited&quot;
+        timestamp expires_at &quot;nullable&quot;
+    }
+    object_attributes {
+        string object_id FK
+        string attr_key
+        string attr_value
+    }
+    sessions {
+        string id PK &quot;opaque token hash&quot;
+        uuid user_id FK
+        uuid tenant_id FK
+        json scope_versions &quot;per-scope grant-set version&quot;
+        timestamp expires_at
+    }
+    delegations {
+        uuid id PK
+        string session_id FK
+        string actor &quot;agent:run_8812&quot;
+        json grants &quot;server-derived downscope&quot;
+        int budget_cents
+        timestamp expires_at
+    }</pre>
+<p>Notes on the shape:</p>
+<ul>
+<li><code>object_acl.principal</code> is polymorphic — <code>u_alice</code>, <code>g_eng-team</code>, <code>link_9fj2</code>, or the literal <code>public</code> — which is what lets one table serve users, groups, share links, and public access without four code paths.</li>
+<li><code>object_acl.origin</code> records <em>why</em> the entry exists (<code>owner</code>, <code>invite</code>, <code>inherited:folder_7</code>, <code>fork_of:r_9</code>), which is what makes the access-review UI ("why can Bob see this?") possible. Auditors ask this question; design for it now.</li>
+<li><code>user_permissions</code> intentionally holds both role-derived and ad-hoc grants — as in the source design — so grant-set derivation is one query, and so an ad-hoc grant and a role grant are indistinguishable at decision time.</li>
+<li><code>objects</code> is a thin index over per-capability tables (repls, deployments, secrets), carrying only the fields the PDP needs. Capabilities own their own storage; the PDP never reaches into it.</li>
+</ul>
+<hr />
+<h2 id="part-4--deep-dives"><span class="kicker">Part 4</span> Deep dives</h2>
+<h3 id="d1--list-and-search-authorization-the-hardest-part"><span class="n">D1</span> List and search authorization (the hardest part)</h3>
+<p>Point checks are easy. Lists are where authorization systems actually fail, and it's the deep dive worth spending the most time on.</p>
+<p><strong>The trap: post-filtering.</strong> Fetch a page of 50 rows, drop the ones the user can't see, return 31. This is wrong three ways: pagination breaks (page sizes vary, cursors skip rows, "next page" can loop), the count is wrong, and it leaks existence through timing and count deltas. <strong>Never post-filter a paginated list.</strong> State this plainly.</p>
+<p><strong>The fix: push authorization into the query as a filter.</strong> Four cases, in order of how often they hit:</p>
+<p><strong>Case A — wildcard in scope (~90% of traffic).</strong> The subject holds <code>workspace/repl/*:read</code> in scope <code>t_acme</code>. The filter is just the tenancy/scope filter you were already applying: <code>WHERE tenant_id = ? AND scope_id IN (?)</code>. No extra work at all. This is why wildcard grants are worth optimizing for: most real users are ordinary members of one workspace.</p>
+<p><strong>Case B — bounded ID set (&lt; ~500 ids).</strong> Expand the selector and push it down: <code>AND id IN (...)</code> or an OpenSearch <code>terms</code> filter. Cheap, exact.</p>
+<p><strong>Case C — rule grants (<code>#owner</code>, <code>#collaborator</code>) and object-side ACLs.</strong> The set is unbounded and lives on the object. Two mechanisms, used together:</p>
+<ol>
+<li><strong>Rule → predicate.</strong> <code>#owner</code> compiles to <code>AND owner_id = :sub</code>. Free, exact, and indexed. Any rule selector that maps to an indexed column on the object should be compiled, not enumerated.</li>
+<li><strong>Index-time principal denormalization</strong> for anything graph-shaped. Every searchable object carries a materialized array of principals who can read it:</li>
+</ol>
+<pre><code class="language-jsonc">{
+  &quot;id&quot;: &quot;r_123&quot;,
+  &quot;tenant_id&quot;: &quot;t_acme&quot;,
+  &quot;scope_id&quot;: &quot;w_eng&quot;,
+  &quot;title&quot;: &quot;billing-service&quot;,
+  &quot;visible_to&quot;: [&quot;u_alice&quot;, &quot;g_eng-team&quot;, &quot;role:w_eng/ADMIN&quot;, &quot;public&quot;]
+}</code></pre>
+<p>Query filter becomes <code>visible_to IN (u_bob, g_eng-team, g_oncall, role:w_eng/MEMBER, public)</code> — the caller's principal set, which is small (p99 &lt; 50 entries) and already in the session. This is the standard Zanzibar/Slack-style reverse index, and it's what makes "search 200M repls" tractable.</p>
+<p>Costs, stated honestly: (a) an ACL change triggers reindexing of affected objects — bounded per object, but a group membership change fans out to every object the group can see, so groups need a <em>group-id</em> entry (as above) rather than expanding members at index time; that keeps fan-out at O(1) for membership changes and only folder/ACL changes fan out; (b) the index is eventually consistent, typically 100 ms–2 s.</p>
+<ol start="3">
+<li><strong>Read-your-writes overlay.</strong> For the consistency gap: after a mutation, write a short-lived (<code>30 s</code>) per-subject overlay of recently-changed object ids into Redis, and merge it into the result at query time (union for grants, subtract for revokes). Alternatively adopt a Zanzibar-style consistency token (<code>zookie</code>) that the client echoes so the query can require an index at least as fresh as the write. Overlay is simpler; the token is more correct. <strong>Revocations must never rely on the eventual path</strong> — a removed collaborator seeing one more page of results is a real incident, so revocation writes the subtract-overlay synchronously and reindexes async.</li>
+</ol>
+<p><strong>Case D — deny/exclusion selectors.</strong> Compile to <code>AND id NOT IN (...)</code>, always applied <em>after</em> the allow filters, matching the pipeline's deny precedence. Keep exclusion lists bounded (cap 100); a customer needing thousands of exclusions actually needs a differently shaped grant, and the API should tell them so.</p>
+<p><strong>Counts, cursors, and existence.</strong> Return <code>has_more</code> rather than exact totals on authorized lists (an exact count over a filtered set is expensive and leaks). Use keyset pagination on <code>(sort_key, id)</code> so the authorized filter composes with the cursor. And return <code>404</code> rather than <code>403</code> when the subject lacks <code>read</code> — a <code>403</code> confirms the object exists, which is an enumeration oracle on a platform with guessable ids. Use <code>403</code> only when the subject can read but not perform the verb.</p>
+<h3 id="d2--grant-explosion"><span class="n">D2</span> Grant explosion</h3>
+<p>The source design flags "grant payload size explosion" as a medium risk. On this platform it is the <em>default</em> outcome unless designed against — a user with 4,000 repls and a naive "one grant per owned object" materializer produces a 16,000-entry grant set, an 800 KB session value, and a Redis hot key.</p>
+<p>Defenses, in order of leverage:</p>
+<ol>
+<li><strong>Rule selectors</strong> (<code>#owner</code>, <code>#collaborator</code>) — the primary fix. Ownership never enters the grant set at all.</li>
+<li><strong>Object-side ACL for anything per-object.</strong> A collaborator invite writes one row on the object, not a row in each invitee's grant set.</li>
+<li><strong>Group principals.</strong> Grant to <code>g_eng-team</code>, not to 200 users. Membership changes then cost O(1).</li>
+<li><strong>Compaction on write.</strong> <code>r_1:read, r_2:read, ..., r_500:read</code> where those are every repl in the scope → collapse to <code>*:read</code>. Run at materialization time, verify the compaction is <em>equivalent or narrower</em>, never wider.</li>
+<li><strong>Hard caps with alerts.</strong> Cap the grant set at 2,000 entries. Exceeding it is a modeling bug in the customer's configuration; page the account team and surface a warning in the admin UI rather than silently truncating. Silent truncation of a permission set is a security failure mode.</li>
+<li><strong>Interning + compression.</strong> Grant strings share prefixes heavily; intern <code>domain/collection</code> pairs and store selectors as a compact structure. Worth ~5–10x on p99 sets. Do this only after 1–5, because it trades legibility for bytes.</li>
+</ol>
+<h3 id="d3--untrusted-code-capability-tokens"><span class="n">D3</span> Untrusted code: capability tokens</h3>
+<p><strong>This is the part a GRC design never has to solve, and the part most candidates miss.</strong> The repl container runs code written by the user, or by an AI, or pasted off the internet. Anything readable inside that container is compromised by assumption.</p>
+<p>Rules:</p>
+<ol>
+<li><strong>Never inject the user's session token into the container.</strong> <code>cat /proc/self/environ</code> is not an exploit. A session token in there is a full-account credential handed to arbitrary code.</li>
+<li><strong>Mint a capability token per workspace session,</strong> outside the sandbox, with exactly the authority the running program needs:</li>
+</ol>
+<pre><code class="language-jsonc">{
+  &quot;typ&quot;: &quot;cap&quot;,
+  &quot;sub&quot;: &quot;u_alice&quot;,           // for audit; NOT for authority
+  &quot;aud&quot;: &quot;workspace-api&quot;,     // audience-bound: useless against any other service
+  &quot;cnf&quot;: { &quot;x5t#S256&quot;: &quot;...&quot; },  // bound to the container&#x27;s SPIFFE identity (mTLS)
+  &quot;scope_id&quot;: &quot;t_acme&quot;,
+  &quot;grants&quot;: [
+    &quot;workspace/repl/r_123:read&quot;,
+    &quot;workspace/repl/r_123:write&quot;,
+    &quot;data/secret/s_db_url,s_api_key:read&quot;,   // only the secrets this repl declares
+    &quot;data/database/db_r123:write&quot;
+  ],
+  &quot;exp&quot;: 1755400600            // 10 minutes
+}</code></pre>
+<ol start="3">
+<li><strong>Renew outside the container's reach.</strong> The supervisor process (outside the sandbox namespace) fetches renewals and passes them over a unix socket the workload reads on demand — so a stolen token expires in ≤10 minutes and cannot be self-renewed. Revocation is then "stop renewing", which is a control plane action with no distributed invalidation problem.</li>
+<li><strong>The container is not a PEP.</strong> It is a <em>subject</em>. Every privileged action it takes goes to a service that checks the capability token. In-container permission checks are advisory UX at best.</li>
+<li><strong>Blob access via short-TTL signed URLs, per object.</strong> Never a bucket-scoped credential; a bucket credential in a sandbox is a cross-tenant data breach one <code>ls</code> away.</li>
+<li><strong>Secrets are grants too.</strong> <code>data/secret/*:read</code> is the highest-value grant on the platform. Deployment-time secrets should be injected by the platform at process start rather than made fetchable, and access logged per fetch.</li>
+</ol>
+<p><strong>Why this also solves the performance problem.</strong> The IDE writes a file on every keystroke-ish event. Doing a PDP evaluation per websocket message would put millions of QPS on the decision path. Instead the authority is established <strong>once</strong> at connection setup, encoded in the capability token, and re-verified only at renewal. Authorization amortizes to roughly one decision per ten minutes per session instead of one per keystroke. Say this explicitly — it converts an impossible number into a trivial one, and it's the same trick as a database connection handshake.</p>
+<h3 id="d4--ai-agents-and-delegated-authority"><span class="n">D4</span> AI agents and delegated authority</h3>
+<p>The agent writes code, runs it, installs packages, edits files, opens deployments — as the user. This is a textbook confused-deputy setup, worsened by the agent's inputs (files, web content, package READMEs) being attacker-controllable.</p>
+<p>The model:</p>
+<ul>
+<li>The agent run is a <strong>delegation</strong>, not an identity swap. The principal is <code>sub=u_alice, act=agent:run_8812</code>. Both appear in every audit record; you can always answer "did a human or the agent do this?"</li>
+<li><strong>The downscope is server-derived.</strong> The agent requests a scope; the server computes <code>min(requested, user's actual grants, agent policy ceiling)</code> and stores it in the <code>delegations</code> table. The agent's own claims about its scope are never trusted — this is the whole ballgame for confused-deputy prevention.</li>
+<li><strong>Ceiling verbs the agent can never hold</strong>, regardless of what the user holds:</li>
+<li><code>manage</code> on anything (an agent must not be able to grant access — a prompt injection that can grant access is a permanent compromise),</li>
+<li><code>billing/*:write</code>,</li>
+<li><code>org/member/*:write</code>,</li>
+<li><code>data/secret/*:read</code> (the agent gets <em>references</em> to secrets that the runtime resolves, never plaintext),</li>
+<li><code>deploy/deployment/[env=prod]:write</code> without an explicit, per-run human confirmation.</li>
+<li><strong>Budgeted and time-boxed.</strong> Each run carries a compute/credit budget and a TTL; exhaustion revokes the delegation. This bounds the damage from a runaway loop as well as from an attack.</li>
+<li><strong>Human-in-the-loop for irreversible verbs.</strong> Publishing to prod, deleting objects, rotating credentials, sending external requests to new hosts — confirm per run, not per session, and make the confirmation name the specific object.</li>
+<li><strong>Audit is the deliverable.</strong> For each run: the delegation record, the decision log, the diff. Enterprise buyers will ask "what did the AI do in our repo last Tuesday" and the answer must be a query, not an investigation.</li>
+</ul>
+<h3 id="d5--cache-coherence-and-revocation"><span class="n">D5</span> Cache coherence and revocation</h3>
+<p><strong>Three tiers, each with an explicit staleness bound:</strong></p>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Tier</th>
+<th>Contents</th>
+<th>Staleness</th>
+<th>Invalidation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>In-process (per service instance)</td>
+<td>Session record, grant set, object ACLs for the current request</td>
+<td>≤ 5 s</td>
+<td>TTL + pub/sub broadcast</td>
+</tr>
+<tr>
+<td>Redis</td>
+<td><code>sess:</code>, <code>gs:</code>, <code>gsver:</code>, <code>kill:</code></td>
+<td>≈ 0</td>
+<td>Written on change</td>
+</tr>
+<tr>
+<td>MySQL</td>
+<td>source of truth</td>
+<td>0</td>
+<td>—</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Soft revocation</strong> (collaborator removed, role changed): write MySQL → recompute <code>gs:</code> → bump <code>gsver:</code> → publish invalidation on a fanout channel. In-process caches drop the key on receipt; the 5 s TTL is the backstop if the message is lost. p99 &lt; 1 s, hard bound 5 s.</p>
+<p><strong>Hard revocation</strong> (offboarding, compromised token, abuse) needs more than cache invalidation, because authority has already been <em>handed out</em>:</p>
+<ol>
+<li>Write <code>kill:{sub} = now</code> — every session hydrate with <code>auth_time &lt; kill</code> returns 401.</li>
+<li>Delete the user's sessions from Redis and mark them revoked in MySQL.</li>
+<li>Publish a <code>principal.revoked</code> event; websocket gateways close that subject's connections by index.</li>
+<li>The capability-token broker stops renewing; workspace supervisors terminate containers for that subject within one renewal interval (≤10 min, or immediately on the event — belt and suspenders).</li>
+<li>Signed blob URLs already issued cannot be recalled; keep their TTL ≤ 5 minutes so the exposure window is bounded by design. Rotate the signing key for a confirmed credential compromise.</li>
+<li>Revoke per-repl DB credentials at the proxy.</li>
+<li>Write a subtract-overlay so search results stop including the revoked objects <em>before</em> the reindex lands.</li>
+</ol>
+<p>State the SLA and the residual window plainly: <strong>new requests deny in &lt; 1 s; in-flight sessions and containers terminate in &lt; 30 s; already-issued signed URLs expire in ≤ 5 min.</strong> An interviewer wants to hear that you know authority you already handed out cannot be un-handed, only expired — so its TTL is a design parameter.</p>
+<p><strong>The "new enemy" problem.</strong> Alice removes Bob from a repl, then adds a secret to it. If the reindex or the cache invalidation is reordered relative to the write, Bob can read the secret. This is why revocations propagate synchronously on the read path (overlay + <code>gsver</code> bump before the mutation returns) while grants may be eventual. Order matters, and it's asymmetric.</p>
+<h3 id="d6--public-objects-forks-and-share-links"><span class="n">D6</span> Public objects, forks, and share links</h3>
+<ul>
+<li><strong>Public read</strong> is an object-side property (<code>visibility = public</code>), evaluated at step 4c. Anonymous requests get a principal set of exactly <code>["public"]</code> — the same code path, no <code>if (!user)</code> special case. Public objects still carry a tenant id, and public <em>read</em> never implies public <em>execute</em>.</li>
+<li><strong>Share links</strong> are principals (<code>link_9fj2</code>) in <code>object_acl</code> with a TTL, an optional password, a verb (usually <code>read</code>), and a revocation flag. Treat the link token as a bearer credential: hash at rest, log usage, expire it, allow one-click revoke. A link is authority; it deserves the same lifecycle rigor as a token.</li>
+<li><strong>Forking</strong> copies content but <strong>never copies the ACL.</strong> The fork's ACL is created fresh with the forker as owner. This sounds obvious and is a classic breach: inheriting the source ACL leaks the original collaborator list, and inheriting <em>grants</em> would let a fork carry authority into another scope. The fork records <code>origin: fork_of:r_9</code> for lineage, which is provenance, not permission.</li>
+<li><strong>Publish to the hub</strong> is a distinct verb-object pair (<code>hub/template/@:write</code>) and a distinct review path, because "make this visible to the internet" is a different risk decision than "let my teammate edit it" — and because publishing a repl that contains secrets is the failure mode you must design against. Publishing scans for secret material and requires the publisher to hold <code>read</code> on everything being published.</li>
+</ul>
+<h3 id="d7--conflict-resolution-and-deny-semantics"><span class="n">D7</span> Conflict resolution and deny semantics</h3>
+<p>State the algorithm as a total order, because "most permissive wins" plus "exclusions win" is ambiguous and ambiguity here is exploitable:</p>
+<pre><code>1. tenancy violation        → DENY   (non-overridable)
+2. platform deny            → DENY   (suspension, quarantine, legal hold, billing stop)
+3. explicit deny            → DENY   (subject `~` exclusion, object block entry)
+4. any allow                → ALLOW  (subject grant | object ACL | public | delegation)
+5. otherwise                → DENY
+</code></pre>
+<p>Corollaries worth saying out loud:</p>
+<ul>
+<li><strong>Specificity does not beat deny.</strong> <code>workspace/repl/r_9:write</code> does not defeat <code>workspace/repl/~r_9:write</code>. If you want an exception, narrow the deny.</li>
+<li><strong>Additivity within allows.</strong> <code>repl/*:read</code> + <code>repl/r_9:write</code> = read all, write <code>r_9</code>. Allows union; they never subtract.</li>
+<li><strong>Verbs never imply one another.</strong> Operations compose them.</li>
+<li><strong>Every deny has a reason code</strong> (<code>tenancy_violation</code>, <code>platform_deny</code>, <code>explicit_deny</code>, <code>no_matching_grant</code>, <code>scope_required</code>) surfaced in the API response and the decision log. Undebuggable permission systems get worked around, and the workarounds are always over-broad grants.</li>
+<li><strong>Determinism:</strong> the same inputs must always produce the same decision, and the deciding rule id is recorded. If a decision depends on evaluation order within a tier, the model is wrong.</li>
+</ul>
+<hr />
+<h2 id="part-5--failure-modes-and-degradation"><span class="kicker">Part 5</span> Failure modes and degradation</h2>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Failure</th>
+<th>Behavior</th>
+<th>Rationale</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Redis unavailable</td>
+<td>Fall back to MySQL with a circuit breaker + per-instance request cap. If MySQL is also degraded: serve <code>read</code> from the last-known in-process grant set for ≤60 s; <strong>fail closed for <code>write</code>, <code>execute</code>, <code>manage</code></strong></td>
+<td>Asymmetric risk. A stale read is a bad day; a stale write authorization is a breach</td>
+</tr>
+<tr>
+<td>MySQL primary down</td>
+<td>Serve from replicas (read-only). Permission <em>changes</em> fail loudly; existing sessions continue</td>
+<td>Revocation must not silently no-op — if a revoke cannot be durably recorded, it must error</td>
+</tr>
+<tr>
+<td>Object ACL store down</td>
+<td>Deny object-side allows; subject-side grants still function</td>
+<td>Degrades to "org members can work, per-object sharing is paused"</td>
+</tr>
+<tr>
+<td>Search index stale/behind</td>
+<td>Serve with the overlay; if lag &gt; 30 s, disable the <code>visible_to</code> fast path and fall back to the exact (slower) authorized query, shedding load if needed</td>
+<td>Never widen results because the index is behind</td>
+</tr>
+<tr>
+<td>Bad policy/role-template deploy</td>
+<td>Policy bundles are versioned, signed, canaried to 1% for 10 min with a decision-divergence alarm, with instant rollback</td>
+<td>The blast radius of a bad grant template is every user with that role</td>
+</tr>
+<tr>
+<td>Grant set exceeds cap</td>
+<td>Refuse to write the grant, alert, keep the previous set</td>
+<td>Silent truncation of permissions is the worst possible outcome</td>
+</tr>
+<tr>
+<td>Pub/sub invalidation storm (mass offboarding)</td>
+<td>Coalesce by subject, jittered TTLs, single-flight recompute per key</td>
+<td>Prevents a thundering herd on the grant materializer</td>
+</tr>
+<tr>
+<td>Clock skew</td>
+<td>Capability tokens carry ±60 s leeway; hard-revocation tombstones use server time only</td>
+<td>Skew must never extend authority</td>
+</tr>
+<tr>
+<td>PDP library bug</td>
+<td>Kill switch reverts a specific endpoint to legacy checks; the switch itself is a static config, not a PDP-gated feature flag</td>
+<td>Never make your escape hatch depend on the thing that's broken</td>
+</tr>
+</tbody>
+</table></div>
+<div class="note-strong"><p><strong>Never fail open.</strong> Not for reads, not "just in dev", not for a single endpoint under launch pressure. The one place I'd accept degradation is serving a <em>last-known-good</em> grant set for reads for a bounded window, and that is a deliberate, logged, time-boxed decision — not an exception path that silently allows.</p></div>
+<hr />
+<h2 id="part-6--rollout-how-you-ship-this-without-an-outage"><span class="kicker">Part 6</span> Rollout: how you ship this without an outage</h2>
+<p>The design is the easy half. This is the half that gets you hired.</p>
+<p><strong>Phase 0 — Instrument (2–3 weeks).</strong> Add a decision-logging shim at every existing authorization check. Log <code>(subject, object type, object id, verb, legacy decision, endpoint)</code>. You now have a corpus of real production decisions — the ground truth every later phase is graded against. You also discover the checks nobody knew existed.</p>
+<p><strong>Phase 1 — Model and backfill (4–6 weeks).</strong> Ship the grant grammar, the PDP library, the grant store, and a materializer that maps every existing role to grant templates. Backfill <code>user_permissions</code> from existing roles and ownership. Nothing enforces yet. Run the reconciliation job from day one so drift bugs surface while they're harmless.</p>
+<p><strong>Phase 2 — Shadow mode (4+ weeks, the critical phase).</strong> Compute the PBAC decision alongside the legacy decision on every request. Enforce the legacy answer; log both. Build a divergence dashboard sliced by endpoint, role, and tenant:</p>
+<ul>
+<li><code>PBAC deny / legacy allow</code> → <strong>a would-be outage.</strong> Must reach ~zero before enforcing; every instance is a missing grant in the mapping.</li>
+<li><code>PBAC allow / legacy deny</code> → <strong>a would-be vulnerability, or a legacy bug.</strong> Each one triaged individually. Some will be legacy bugs you're fixing; do not assume that.</li>
+</ul>
+<p>Exit criteria, quantitative and stated in advance: 14 consecutive days with zero unexplained <code>PBAC deny / legacy allow</code> across the top 50 endpoints by volume, all remaining divergences individually classified, and ≥99% of production decision volume covered by shadow evaluation. Replay the Phase-0 corpus against each new PDP build in CI as a regression suite.</p>
+<p><strong>Phase 3 — Enforce, gradually (6–8 weeks).</strong> Per-endpoint enforcement flags, ordered by blast radius: read endpoints first, then non-destructive writes, then destructive/<code>manage</code>/billing. Cohort order: internal staff → free tier → small teams → enterprise. Each step bakes 48 hours. Watch 403 rate, support ticket volume, and the divergence dashboard. Any anomaly flips one endpoint's flag back, not the whole system.</p>
+<p><strong>Phase 4 — Delete the legacy path (4 weeks).</strong> This phase is non-optional and is where most migrations stall. Two authorization systems is worse than either alone: reviewers can't tell which one governs, and the dead one accumulates drift until someone re-enables it. Add a CI check that fails on any new repository access outside a facade, and on any new role-string comparison.</p>
+<p><strong>Phase 5 — Expose the product surface.</strong> Custom roles, per-object sharing UI, access-review reports ("who can read this repl and why" — the <code>origin</code> column pays off), audit log export, SCIM-driven group grants. This is the phase the customers in the prompt actually asked for; everything before it was infrastructure.</p>
+<p><strong>On the "dual-mode" risk in the source design.</strong> It lists dual-mode (RBAC + PBAC) versus PBAC-only with on-demand backfill. Dual-mode is right for the <em>migration</em>, and dangerous as a <em>destination</em>. Set the deletion date in Phase 0, before anyone is tired.</p>
+<hr />
+<h2 id="part-7--testing-observability-audit"><span class="kicker">Part 7</span> Testing, observability, audit</h2>
+<p><strong>Testing</strong></p>
+<ul>
+<li><strong>Unit tests on the algebra</strong>: selector matching, precedence, scope gating. Property-based tests are worth the setup here — for example, <em>adding a grant never removes an allow</em>, <em>a deny is never overridden</em>, and <em>compaction never widens a grant set</em>. These invariants are checkable with generated inputs and catch the subtle bugs a table of examples won't.</li>
+<li><strong>Golden decision corpus</strong>: the Phase-0 production log, replayed on every PDP change. Any diff must be explained in the PR.</li>
+<li><strong>Per-endpoint authorization tests</strong> as a CI requirement: every mutating endpoint has at least one test asserting a 403 for a principal lacking the grant. A new endpoint without one fails the build. This is the single highest-leverage process control in the whole system.</li>
+<li><strong>Red-team suite</strong>: IDOR sweeps across tenants, fork-ACL leakage, share-link replay after revoke, capability-token reuse against the wrong audience, agent privilege escalation via prompt injection, enumeration via 403-vs-404 timing.</li>
+<li><strong>Load test the cold path</strong> — a mass cache eviction is the realistic outage, and it's the one nobody tests.</li>
+</ul>
+<p><strong>Observability</strong></p>
+<ul>
+<li>Decision logs: <code>ts, trace_id, sub, act, scope, tenant, object, verb, decision, rule_id, latency_us, path (cache|redis|db)</code>. Sampled at 100% for denies and <code>manage</code>, ~1% for allows (volume), 100% for anything touching secrets or billing.</li>
+<li>Dashboards: decision latency by path; deny rate by reason code by endpoint (a spike in <code>no_matching_grant</code> after a deploy is a broken grant template); cache hit ratio; grant-set size distribution (p99 creeping up predicts the explosion in D2); revocation propagation lag; index staleness.</li>
+<li>Alerts: any <code>tenancy_violation</code> at all (should be identically zero — a nonzero rate is an incident, not a metric); deny-rate step change; reconciliation drift; grant-set cap breach; policy canary divergence.</li>
+</ul>
+<p><strong>Audit</strong></p>
+<ul>
+<li>Every permission <em>change</em> is an event: who granted what to whom, on what object, when, why (ticket/justification for elevated verbs), and when it expires.</li>
+<li>Immutable, append-only, exportable — SOC 2 and ISO 27001 auditors will ask for it, and enterprise deals stall without it.</li>
+<li>Access reviews: "who can access object X and why" and "what can principal Y access", both answerable as queries. The <code>origin</code> field makes the first one possible; <code>getAllowedIds</code>-style expansion makes the second.</li>
+<li>Break-glass access is dual-logged, time-boxed, and notified to the customer — ideally requiring a second approver.</li>
+</ul>
+<hr />
+<h2 id="part-8--trade-offs-cut-lines-and-what-breaks-at-10x"><span class="kicker">Part 8</span> Trade-offs, cut lines, and what breaks at 10x</h2>
+<p><strong>Trade-offs I'd defend</strong></p>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Choice</th>
+<th>Cost accepted</th>
+<th>Why it's worth it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Opaque sessions over JWTs</td>
+<td>A store on the hot path</td>
+<td>Instant revocation; unbounded grant size. Both are requirements, not preferences</td>
+</tr>
+<tr>
+<td>Two-sided evaluation</td>
+<td>Two input sources per decision</td>
+<td>The only model that handles both 200M objects and anonymous readers</td>
+</tr>
+<tr>
+<td>Orthogonal verbs</td>
+<td>More grants to write; UX must bundle them</td>
+<td>Enterprise asks ("manage without read") are inexpressible otherwise</td>
+</tr>
+<tr>
+<td>Facade-level enforcement</td>
+<td>Internal reads are unchecked within an operation</td>
+<td>Checks stay nameable and reviewable; ORM-level checks are unreviewable</td>
+</tr>
+<tr>
+<td>Grants as strings</td>
+<td>Parsing cost; needs a strict grammar</td>
+<td>Greppable, diffable, auditable, printable in a UI. Legibility is a security property</td>
+</tr>
+<tr>
+<td>Deny always wins</td>
+<td>Cannot express "deny except X" directly</td>
+<td>Removes an entire class of exploitable ambiguity</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>What I'd cut from v1</strong></p>
+<ul>
+<li>Attribute selectors (<code>[env=prod]</code>) — ship after the core is stable, since they require indexed, stable attributes.</li>
+<li>Nested workspace hierarchies — the source design makes this call too, and it's right: flat scopes first, hierarchy when a customer actually needs it. Hierarchy is easy to add and impossible to remove.</li>
+<li>Customer-authored custom roles — system role templates first.</li>
+<li>Time-bounded grants and approval workflows — valuable, not load-bearing.</li>
+</ul>
+<p><strong>What breaks at 10x</strong></p>
+<ul>
+<li><strong>Redis as one cluster</strong> → shard by subject; grant sets are perfectly partitionable by <code>sub</code>.</li>
+<li><strong>The materializer</strong> becomes the bottleneck during mass changes (SCIM syncing a 50k-person org) → move to an event-driven, partitioned worker with per-subject coalescing.</li>
+<li><strong>The search reverse-index fan-out</strong> on group changes → the group-principal indirection above keeps this O(1); if folder inheritance deepens, cap depth or materialize closure sets.</li>
+<li><strong>The decision log</strong> becomes the largest data stream in the company → sample allows aggressively, keep denies at 100%, tier to cold storage after 30 days with a 1-year retention floor for compliance.</li>
+<li><strong>Policy authoring by customers</strong> turns the PDP into a multi-tenant policy engine with untrusted input → resource limits and static validation per tenant bundle before it ever ships.</li>
+</ul>
+<hr />
+<h2 id="part-9--follow-up-questions-with-model-answers"><span class="kicker">Part 9</span> Follow-up questions with model answers</h2>
+<p><strong>Q1. A team admin removes a contractor who has an open IDE session and a running container. Walk me through the next 30 seconds.</strong>
+Write the revocation to MySQL; recompute and bump <code>gs:</code>/<code>gsver:</code>; write <code>kill:{sub}</code> if this is a full offboard; publish <code>principal.revoked</code>. New API requests deny within ~1 s (pub/sub) and ≤5 s worst case (TTL). The websocket gateway closes that subject's connections off the event. The capability broker stops renewing, so the container loses authority at the next renewal (≤10 min) and the supervisor terminates it immediately on the event. Signed blob URLs already issued remain valid until expiry — which is why they're ≤5 min. Per-repl DB credentials are revoked at the proxy. A subtract-overlay lands synchronously so search stops returning those objects before the reindex. <strong>The residual exposure is: ≤5 min of pre-signed blob URLs.</strong> Naming the residual window rather than claiming "instant everywhere" is the answer being tested here.</p>
+<p><strong>Q2. Why not just use OpenFGA or SpiceDB for all of it?</strong>
+For the object side, seriously consider it — the relationship graph (owner, collaborator, folder inheritance, group membership) is exactly Zanzibar's problem, and you get consistency tokens and a battle-tested check API. What it handles less naturally is the role-derived, scope-wide authority half: "every auditor reads every repl in this tenant" is one grant string in the PBAC model and a wide fan-out in a relationship graph. So: relationship store for object-side ACLs behind the same PDP interface, grant strings for subject-side scope authority, one decision pipeline over both. Also weigh the operational cost — a new stateful system on the critical path of every request needs its own 99.99% story.</p>
+<p><strong>Q3. How do you paginate a list of 10M repls where the user's access comes from rules and ACLs?</strong>
+Never post-filter. Compile the authorization into the query: wildcard grants become the scope filter (the common case, no extra cost); <code>#owner</code> becomes <code>owner_id = :sub</code>; ACL-derived access uses a materialized <code>visible_to</code> principal array in the search index filtered against the caller's principal set; exclusions become <code>NOT IN</code> applied last. Paginate with a keyset cursor on <code>(sort_key, id)</code> so the filter composes with the cursor. Return <code>has_more</code> instead of an exact count. Cover index staleness with a short-lived read-your-writes overlay, and apply revocations to the overlay synchronously.</p>
+<p><strong>Q4. A customer's grant set hits 50,000 entries. What went wrong and what do you do?</strong>
+Something materialized per-object grants — most likely ownership or a bulk share expanded into individual rows. Immediate: the cap refuses the write and alerts, so the session doesn't blow up. Fix: convert to a rule selector (<code>#owner</code>) or move the per-object grants to the object-side ACL; convert per-user grants to a group principal; compact contiguous sets to wildcards where provably equivalent-or-narrower. Then add the guardrail that would have caught it — an alert on grant-set p99 growth, and a materializer rule that refuses to emit more than N specific-id grants for one collection.</p>
+<p><strong>Q5. How do you stop code in repl A from reaching repl B?</strong>
+Its capability token only names repl A, is audience-bound to the workspace API, and is bound to the container's workload identity, so replay elsewhere fails. The workspace API re-checks the token against the object on every call — the container is a subject, never a PEP. Storage access is per-object signed URLs, never bucket credentials. The DB proxy issues a credential for repl A's database only. Network egress policy is a separate layer and still applies. Defense in depth: even a full container compromise yields authority over exactly repl A for ≤10 minutes.</p>
+<p><strong>Q6. Alice shares a repl with Bob. Bob refreshes and doesn't see it. What's happening and how do you fix it?</strong>
+The object-side ACL write landed, but Bob's read path went through a stale index or a cached grant set. Fixes: bump the object's index version and reindex async; for the gap, Bob's dashboard query merges a per-subject "recently granted" overlay (30 s TTL) written synchronously by the share operation; and Bob's in-process cache drops on the pub/sub invalidation. Grants may be eventual (a few seconds late is a UX wrinkle); <strong>revocations must not be</strong> — those propagate synchronously before the mutation returns.</p>
+<p><strong>Q7. How do you test that this is correct?</strong>
+Property-based tests on the algebra's invariants; a golden corpus of real production decisions replayed on every PDP change; a CI rule requiring a 403 test per mutating endpoint; a red-team suite for IDOR, fork-ACL leakage, share-link replay, capability-token misuse, and agent escalation; shadow-mode divergence in production before enforcement. And a load test of the <em>cold</em> path, because the realistic outage is a mass cache eviction, not a slow decision.</p>
+<p><strong>Q8. A customer wants "only repls tagged <code>pci</code> can be edited by the compliance team."</strong>
+That's the attribute selector: <code>workspace/repl/[tag=pci]:write</code>. Requirements before shipping it: the attribute must be indexed (so list queries can push the filter down), and changing it must itself require a permission (<code>workspace/repl/{id}:manage</code>) — otherwise anyone with <code>write</code> can retag an object into or out of a permission set, which is privilege escalation via metadata. Tag changes are audited. This is why attributes are v2, not v1.</p>
+<p><strong>Q9. What's the blast radius of a bad policy push, and how do you bound it?</strong>
+Worst case a role template gains a wildcard and thousands of users get authority they shouldn't — with no error, no 403 spike, and nothing to alert on, since over-permissioning is silent. Bounds: role templates are versioned, signed, code-reviewed with a mandatory security reviewer, canaried to 1% for 10 minutes with a decision-divergence alarm comparing allow-rate against the previous version, and instantly rollbackable. Plus a nightly job that diffs effective permissions per role against the last approved snapshot and alerts on widening. <strong>Alert on grants that widen, not just on denies</strong> — the dangerous direction of a permissions bug is the one that doesn't page you.</p>
+<p><strong>Q10. Where does authentication end and authorization begin?</strong>
+Authentication establishes <code>sub</code> and <code>auth_time</code> and the assurance level (<code>amr</code>). Authorization consumes those. They connect at exactly two points: step-up (<code>manage</code> on billing or secrets may require a recent MFA — a grant check that reads <code>auth_time</code>/<code>amr</code>), and hard revocation (<code>kill:{sub}</code> is written by identity lifecycle, read by the PDP). Keeping the interface that thin is what lets you swap SSO providers without touching the permission model.</p>
+<p><strong>Q11. Why 404 instead of 403 for objects a user cannot read?</strong>
+A 403 confirms the object exists. With sequential or guessable ids that's an enumeration oracle, letting an attacker map a tenant's object space and often infer names from timing or error shape. Return 404 when the subject lacks <code>read</code>; return 403 only when they can read but not perform the verb. Be consistent, including in timing — an early-return 404 that's 10 ms faster than a real one leaks the same bit.</p>
+<p><strong>Q12. The PDP adds 2 ms p99 to every request. Product wants it gone. What do you cut?</strong>
+Nothing in the decision — it's already microseconds. The 2 ms is input fetching, so attack that: raise the in-process cache TTL (trading revocation latency, so keep the pub/sub path and quantify the new bound), batch object-ACL fetches per request (one round trip, not N), colocate Redis with the services, and push more decisions to connection-establishment time (the capability-token trick from D3) so per-operation cost disappears entirely. If it's still 2 ms, the honest answer is that 2 ms is the correct price and the conversation should be about which endpoints are latency-critical enough to warrant a warm-cache path.</p>
+<hr />
+<h2 id="part-10--signals-and-red-flags"><span class="kicker">Part 10</span> Signals and red flags</h2>
+<p><strong>Strong signals</strong></p>
+<ul>
+<li>States default-deny and the read/write asymmetry unprompted.</li>
+<li>Separates tenancy isolation from permissions, and makes tenancy non-overridable.</li>
+<li>Recognizes that subject-side grants alone cannot express public objects or 200M-object ownership — arrives at two-sided evaluation from cardinality, not from having memorized Zanzibar.</li>
+<li>Knows post-filtering breaks pagination and can design the push-down.</li>
+<li>Refuses to put a long-lived credential in the sandbox; reaches for short-lived, audience-bound capabilities.</li>
+<li>Gives a revocation SLA <em>and</em> names the residual exposure window instead of claiming instant.</li>
+<li>Has a real migration plan with a quantitative shadow-mode exit criterion and a deletion phase for the legacy path.</li>
+<li>Notices the deny-precedence ambiguity in a spec handed to them.</li>
+</ul>
+<p><strong>Red flags</strong></p>
+<ul>
+<li>All grants in a JWT, revocation "solved" by short expiry, with no discussion of the window.</li>
+<li>Post-filters a paginated list.</li>
+<li><code>manage</code> implies <code>write</code> implies <code>read</code> "because it's simpler" without acknowledging what that makes inexpressible.</li>
+<li>Enforcement scattered across controllers, or pushed into the ORM, with no facade boundary.</li>
+<li>"Super admin bypasses everything" as a design feature.</li>
+<li>Caches <em>decisions</em> keyed by (subject, object, verb) without confronting the key-space explosion or invalidation.</li>
+<li>Big-bang cutover, or a dual-mode design with no deletion date.</li>
+<li>Never says "default deny."</li>
+<li>Treats the AI agent as the user with no downscoping, no ceiling verbs, and no actor chain in the audit log.</li>
+</ul>
+<hr />
+<h2 id="appendix-a--grant-grammar-ebnf"><span class="kicker">Appendix A</span> Grant grammar (EBNF)</h2>
+<pre><code class="language-ebnf">grant       = domain &quot;/&quot; collection &quot;/&quot; selector &quot;:&quot; verb ;
+
+domain      = ident ;
+collection  = ident ;
+verb        = &quot;read&quot; | &quot;write&quot; | &quot;execute&quot; | &quot;manage&quot; ;
+
+selector    = wildcard | collection_op | rule | attribute | exclusion | id_set ;
+wildcard    = &quot;*&quot; ;
+collection_op = &quot;@&quot; ;
+rule        = &quot;#&quot; ident ;                        (* #owner, #collaborator, #assignee *)
+attribute   = &quot;[&quot; ident &quot;=&quot; value &quot;]&quot; ;          (* v2 *)
+exclusion   = &quot;~&quot; id_set ;                       (* compiles to a DENY rule *)
+id_set      = id { &quot;,&quot; id } ;                    (* max 100 ids per grant *)
+
+ident       = alpha { alpha | digit | &quot;-&quot; | &quot;_&quot; } ;
+id          = alnum { alnum | &quot;-&quot; | &quot;_&quot; } ;
+value       = alnum { alnum | &quot;-&quot; | &quot;_&quot; | &quot;.&quot; } ;
+</code></pre>
+<p>Constraints enforced by the parser (reject, never coerce):</p>
+<ul>
+<li>Unknown <code>domain</code>/<code>collection</code> → reject at write time against the registry. A typo'd grant that silently never matches is a support ticket you cannot debug.</li>
+<li><code>@</code> is only valid with <code>write</code> (create) or <code>manage</code> (bulk administration).</li>
+<li><code>~</code> is only valid with a non-empty <code>id_set</code> and produces a deny rule, never an allow.</li>
+<li>Grants are canonicalized (ids sorted, whitespace stripped) before storage so comparison and dedup are exact.</li>
+</ul>
+<h2 id="appendix-b--schema-ddl"><span class="kicker">Appendix B</span> Schema DDL</h2>
+<pre><code class="language-sql">CREATE TABLE scopes (
+  id          BINARY(16) PRIMARY KEY,
+  tenant_id   BINARY(16)   NOT NULL,
+  parent_id   BINARY(16)   NULL,
+  kind        ENUM('personal','workspace') NOT NULL,
+  path        VARCHAR(512) NOT NULL,          -- materialized ancestry, '/t1/w2/w7'
+  name        VARCHAR(255) NOT NULL,
+  created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY ix_tenant (tenant_id),
+  KEY ix_path   (path(191))
+);
+
+CREATE TABLE user_permissions (
+  id          BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  user_id     BINARY(16)   NOT NULL,
+  scope_id    BINARY(16)   NOT NULL,
+  grant_str   VARCHAR(255) NOT NULL,
+  role_id     BINARY(16)   NULL,              -- NULL =&gt; ad-hoc grant
+  source_type VARCHAR(32)  NULL,              -- 'ownership' | 'invite' | 'scim' | ...
+  source_id   VARCHAR(64)  NULL,
+  granted_by  BINARY(16)   NULL,
+  justification VARCHAR(512) NULL,            -- required for elevated verbs
+  expires_at  TIMESTAMP    NULL,
+  revoked_at  TIMESTAMP    NULL,
+  created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY ix_lookup (user_id, scope_id, revoked_at),
+  KEY ix_expiry (expires_at)
+);
+
+CREATE TABLE object_acl (
+  id          BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  object_id   VARCHAR(64)  NOT NULL,          -- 'r_123'
+  collection  VARCHAR(32)  NOT NULL,
+  principal   VARCHAR(64)  NOT NULL,          -- 'u_x' | 'g_y' | 'link_z' | 'public'
+  verb        ENUM('read','write','execute','manage') NOT NULL,
+  origin      VARCHAR(64)  NOT NULL,          -- 'owner' | 'invite' | 'inherited:f_7'
+  granted_by  BINARY(16)   NULL,
+  expires_at  TIMESTAMP    NULL,
+  created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_entry (object_id, principal, verb),
+  KEY ix_principal (principal, collection),   -- &quot;what can this principal reach&quot;
+  KEY ix_object (object_id)                   -- &quot;who can reach this object&quot;
+);
+
+CREATE TABLE delegations (                    -- agent / on-behalf-of runs
+  id          BINARY(16) PRIMARY KEY,
+  session_id  VARCHAR(64)  NOT NULL,
+  subject     BINARY(16)   NOT NULL,
+  actor       VARCHAR(64)  NOT NULL,          -- 'agent:run_8812'
+  scope_id    BINARY(16)   NOT NULL,
+  grants      JSON         NOT NULL,          -- server-derived downscope
+  budget_cents INT         NOT NULL,
+  spent_cents  INT         NOT NULL DEFAULT 0,
+  expires_at  TIMESTAMP    NOT NULL,
+  revoked_at  TIMESTAMP    NULL,
+  KEY ix_session (session_id, revoked_at)
+);
+</code></pre>
+<h2 id="appendix-c--what-carried-over-from-the-grc-design-and-what-broke"><span class="kicker">Appendix C</span> What carried over from the GRC design, and what broke</h2>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Source decision</th>
+<th>Verdict for a dev platform</th>
+<th>Reasoning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Grant format <code>domain/collection/match:permission</code></td>
+<td><strong>Carried over</strong>, extended with rule (<code>#owner</code>) and attribute (<code>[k=v]</code>) selectors</td>
+<td>The string format is legible, greppable, auditable. Enumerated selectors alone cannot survive 200M objects</td>
+</tr>
+<tr>
+<td>Opaque session tokens over JWTs</td>
+<td><strong>Carried over</strong></td>
+<td>Instant revocation matters even more when credentials sit near untrusted code</td>
+</tr>
+<tr>
+<td>Redis fast path, MySQL durable backing</td>
+<td><strong>Carried over</strong></td>
+<td>Right shape. Add the in-process tier and an explicit staleness bound per tier</td>
+</tr>
+<tr>
+<td>Grants stored <em>inside</em> each session record, updated by looping over sessions</td>
+<td><strong>Changed</strong> — grant sets are separate, versioned, and referenced by sessions</td>
+<td>O(1) writes per permission change instead of O(sessions); removes a race</td>
+</tr>
+<tr>
+<td>One session = one organizational unit</td>
+<td><strong>Changed</strong> — multi-scope session, per-scope grant buckets, mandatory explicit scope on writes</td>
+<td>A cross-workspace dashboard is table stakes here; "log in twice" isn't shippable. The property worth keeping (no ambiguity on writes) is preserved</td>
+</tr>
+<tr>
+<td>Verbs: <code>read</code> / <code>write</code> / <code>manage</code>, explicitly non-hierarchical</td>
+<td><strong>Carried over</strong>, plus <code>execute</code></td>
+<td>Running code spends money and touches secrets; it deserves its own verb. Non-hierarchy is right and should be paired with operation-level grant <em>sets</em> so the UX stays sane</td>
+</tr>
+<tr>
+<td>Enforcement at facade operations</td>
+<td><strong>Carried over</strong></td>
+<td>The strongest call in the source design. Internal reads covered by the entry-point check, explicitly named <code>internal.*</code> methods</td>
+</tr>
+<tr>
+<td><code>AsyncLocalStorage</code> context, static SDK, <code>AuthzSDK.run()</code> in tests</td>
+<td><strong>Carried over</strong></td>
+<td>Removes ctx-passing boilerplate and makes tests trivial</td>
+</tr>
+<tr>
+<td>Decorator for simple cases, inline SDK for fetched-data cases</td>
+<td><strong>Carried over</strong></td>
+<td>The 4-step pattern (check args → fetch → check data → proceed) generalizes cleanly</td>
+</tr>
+<tr>
+<td>"Allows override denies" <em>and</em> "exclusions override inclusions"</td>
+<td><strong>Fixed</strong> — deny always wins, in a single total order</td>
+<td>The two statements contradict. Deny precedence is required for offboarding, quarantine, legal hold, and billing stops</td>
+</tr>
+<tr>
+<td>Subject-side grant list as the only authority source</td>
+<td><strong>Fixed</strong> — two-sided evaluation (subject grants + object ACL)</td>
+<td>Cannot otherwise express public objects, anonymous readers, or per-object collaborator lists at this cardinality</td>
+</tr>
+<tr>
+<td>Super admin as a bypass flag</td>
+<td><strong>Fixed</strong> — break-glass with time-boxed, audited, customer-visible federation grants</td>
+<td>A permanent bypass flag is a standing breach waiting for a phished support account</td>
+</tr>
+<tr>
+<td>Grant payload explosion listed as a "medium" risk</td>
+<td><strong>Raised to a primary design constraint</strong></td>
+<td>On this platform it's the default outcome; rule selectors and object-side ACLs are the structural answer, not compression</td>
+</tr>
+<tr>
+<td>List endpoints: "Option B — fetch all, then filter to accessible ids"</td>
+<td><strong>Fixed</strong> — push authorization into the query</td>
+<td>Post-filtering breaks pagination and counts, and does not scale past a page</td>
+</tr>
+<tr>
+<td>Tenancy as an implicit constraint on grants</td>
+<td><strong>Elevated</strong> to a separate, non-overridable pipeline stage</td>
+<td>Tenancy leaks are the highest-severity failure in a multi-tenant system and must not be expressible as a permission</td>
+</tr>
+<tr>
+<td>No OU hierarchy in initial rollout</td>
+<td><strong>Carried over</strong></td>
+<td>Correct instinct. Flat scopes first; hierarchy is easy to add and impossible to remove</td>
+</tr>
+<tr>
+<td>Dual-mode (RBAC + PBAC) during migration</td>
+<td><strong>Carried over as a phase, not a destination</strong></td>
+<td>Ship it with a deletion date set before the migration starts</td>
+</tr>
+</tbody>
+</table></div>
+<footer class="colophon">
+  <b>The object-level authz interview</b> · adapted from <i>Object Level Authorization (AuthZ)</i>, owner Prasad Guuduru<br>
+  Appendix C maps every decision in the source design to what carried over, what changed, and what needed fixing.
+</footer>
+  </main>
+</div>
+<script>
+(function () {
+  var bar = document.querySelector('.progress');
+  var here = document.querySelector('.here');
+  var links = Array.prototype.slice.call(document.querySelectorAll('.rail a'));
+  var map = {};
+  links.forEach(function (a) { map[a.getAttribute('href').slice(1)] = a; });
+  var heads = Array.prototype.slice.call(document.querySelectorAll('main h2[id], main h3[id]'));
+
+  function onScroll() {
+    var h = document.documentElement;
+    var pct = h.scrollTop / Math.max(1, h.scrollHeight - h.clientHeight);
+    bar.style.width = (pct * 100).toFixed(2) + '%';
+    var cur = null;
+    for (var i = 0; i < heads.length; i++) {
+      if (heads[i].getBoundingClientRect().top <= 120) cur = heads[i]; else break;
+    }
+    links.forEach(function (a) { a.classList.remove('on'); });
+    if (cur && map[cur.id]) {
+      map[cur.id].classList.add('on');
+      if (here) here.textContent = cur.textContent.replace(/\s+/g, ' ').trim();
+    } else if (here) { here.textContent = 'Part 1 — The question'; }
+  }
+  var tick = false;
+  window.addEventListener('scroll', function () {
+    if (!tick) { tick = true; requestAnimationFrame(function () { onScroll(); tick = false; }); }
+  }, { passive: true });
+  window.addEventListener('resize', onScroll);
+
+  var rail = document.querySelector('.rail');
+  if (window.matchMedia('(max-width: 1080px)').matches) { rail.removeAttribute('open'); }
+  rail.addEventListener('click', function (e) {
+    if (e.target.tagName === 'A' && window.matchMedia('(max-width: 1080px)').matches) {
+      rail.removeAttribute('open');
+    }
+  });
+  onScroll();
+})();
+</script>
